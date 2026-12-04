@@ -46,6 +46,10 @@ import {
   type VisualAssetRecord,
   type VisualExtractionPayloadV2,
 } from "../exp07/schema.js";
+import {
+  CONVERTIBLE_RASTER_MIMES,
+  validateAndPrepareProviderImage,
+} from "../exp09/image-mime.js";
 import { extractDocxNative } from "./docx-adapter.js";
 import {
   DEFAULT_OOXML_SECURITY_LIMITS,
@@ -244,11 +248,17 @@ async function runOfficeVisualJob(params: {
     },
   });
 
-  // Unsupported format or oversized image cannot go to raster vision
-  if (job.asset.supportedForMultimodalVision === false) {
-    const isOversized =
-      job.asset.pixelWidth * job.asset.pixelHeight > DEFAULT_OOXML_SECURITY_LIMITS.maxImagePixels;
-    const state: UnresolvedVisualReasonCode = isOversized
+  // Unsupported format or oversized image cannot go to raster vision (except explicitly convertible static GIF/BMP)
+  const isConvertibleRaster = Boolean(
+    job.asset.mimeType && CONVERTIBLE_RASTER_MIMES.has(job.asset.mimeType)
+  );
+  const isOversizedPixel =
+    job.asset.pixelWidth * job.asset.pixelHeight > DEFAULT_OOXML_SECURITY_LIMITS.maxImagePixels;
+  if (
+    job.asset.supportedForMultimodalVision === false &&
+    (!isConvertibleRaster || isOversizedPixel)
+  ) {
+    const state: UnresolvedVisualReasonCode = isOversizedPixel
       ? "oversized-image"
       : "unsupported-media-format";
     const msg = `Embedded asset "${job.asset.sourcePartPath ?? job.asset.relativePath}" (${job.asset.mimeType ?? "unknown"}) is unsupported for direct raster vision; PDF-export fallback recommended.`;
@@ -393,20 +403,51 @@ async function runOfficeVisualJob(params: {
     }
 
     try {
-      const imgBuf = fs.readFileSync(job.assetAbsPath);
+      const preparedImg = await validateAndPrepareProviderImage({
+        imagePath: job.assetAbsPath,
+        assetRootDir: path.dirname(job.assetAbsPath),
+        declaredMimeType: job.asset.mimeType,
+        maxImageBytes: params.budget.maxImageBytes,
+        maxImagePixels: params.budget.maxImagePixels,
+        allowSafeRasterConversion: true,
+      });
+      warnings.push(...preparedImg.warnings);
+      if (!preparedImg.ok || !preparedImg.providerImageBuffer || !preparedImg.providerMimeType) {
+        params.budget.finishAttempt(false, null, 0, null);
+        const rejState: UnresolvedVisualReasonCode =
+          preparedImg.rejectionCode ?? "unsupported-media-format";
+        const rejReason = preparedImg.rejectionReason ?? "Image MIME validation rejected.";
+        return {
+          blocks: [makeUnresolved(rejState, rejReason, preparedImg.originalMimeType)],
+          decisions: [],
+          warnings: [...warnings, rejReason],
+          outcome: "unresolved",
+          providerMs: performance.now() - t0,
+          providerFailed: false,
+          validationFailed: false,
+          dedupCount: 0,
+          retainedCount: 0,
+        };
+      }
+      if (preparedImg.derivedImage) {
+        job.asset.derivedImage = preparedImg.derivedImage;
+      }
+
       const userPrompt = buildExp07UserPrompt({
         promptVersion: params.promptVersion,
         regionId: job.regionId,
         visualKind: job.visualKind,
         documentFilename: params.filename,
-        pageNumber: job.pageOrSlideNumForDedup,
-        normalizedBbox: job.normalizedBbox ?? { x0: 0, y0: 0, x1: 1, y1: 1 },
+        pageNumber: null,
+        sourceLocation: job.sourceLocation,
+        normalizedBbox: job.normalizedBbox,
         approach: "B-crop-only",
         targetInstruction: buildDefaultTargetInstruction(
           job.visualKind,
-          job.pageOrSlideNumForDedup,
+          null,
           "B-crop-only",
-          job.nearbyCaption ?? undefined
+          job.nearbyCaption ?? undefined,
+          job.sourceLocation
         ),
         relevantNativeContext: null,
       });
@@ -418,8 +459,8 @@ async function runOfficeVisualJob(params: {
         modelId: params.modelId,
         systemInstruction: params.systemInstruction,
         userPrompt,
-        imageBase64: imgBuf.toString("base64"),
-        imageMimeType: "image/png",
+        imageBase64: preparedImg.providerImageBuffer.toString("base64"),
+        imageMimeType: preparedImg.providerMimeType,
         responseJsonSchema: params.responseJsonSchema,
         thinkingLevel: params.thinkingLevel,
         mediaResolution: params.mediaResolution,
@@ -718,6 +759,15 @@ export async function ingestDocxHybrid(
         table: {
           caption: null,
           headers: item.headers,
+          headerCells: item.headerRowCells.some((c) => c.colSpan > 1 || c.rowSpan > 1)
+            ? item.headerRowCells.map((c) => ({
+                displayText: c.displayText,
+                status: c.status,
+                rowSpan: c.rowSpan,
+                colSpan: c.colSpan,
+                structuralId: c.structuralId,
+              }))
+            : undefined,
           rows: item.rows.map((r) =>
             r.map((c) => ({
               displayText: c.displayText,
@@ -846,7 +896,13 @@ export async function ingestDocxHybrid(
         nearbyCaption: item.associatedCaption ?? undefined,
       });
 
-      if (mode !== "native-only" && item.inspected.supportedForMultimodalVision) {
+      if (
+        mode !== "native-only" &&
+        (item.inspected.supportedForMultimodalVision ||
+          (CONVERTIBLE_RASTER_MIMES.has(item.inspected.mimeType) &&
+            !item.inspected.exceedsPixelLimit &&
+            !item.inspected.exceedsByteLimit))
+      ) {
         visualJobsAttempted += 1;
       }
 
@@ -1548,7 +1604,13 @@ export async function ingestPptxHybrid(
         nearbyCaption: img.altText ?? undefined,
       });
 
-      if (mode !== "native-only" && img.inspected.supportedForMultimodalVision) {
+      if (
+        mode !== "native-only" &&
+        (img.inspected.supportedForMultimodalVision ||
+          (CONVERTIBLE_RASTER_MIMES.has(img.inspected.mimeType) &&
+            !img.inspected.exceedsPixelLimit &&
+            !img.inspected.exceedsByteLimit))
+      ) {
         visualJobsAttempted += 1;
       }
 

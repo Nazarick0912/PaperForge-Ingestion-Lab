@@ -1,6 +1,13 @@
 import type { MediaResolution, ThinkingLevel } from "@google/genai";
 import type { ExtractionApproach } from "./schema.js";
 
+export type SupportedGeminiImageMime =
+  | "image/png"
+  | "image/jpeg"
+  | "image/webp"
+  | "image/heic"
+  | "image/heif";
+
 export interface ProviderExtractionRequest {
   caseId: string;
   regionId: string;
@@ -9,7 +16,7 @@ export interface ProviderExtractionRequest {
   systemInstruction: string;
   userPrompt: string;
   imageBase64: string;
-  imageMimeType: "image/png";
+  imageMimeType: SupportedGeminiImageMime;
   responseJsonSchema: Record<string, unknown>;
   thinkingLevel: ThinkingLevel;
   mediaResolution: MediaResolution;

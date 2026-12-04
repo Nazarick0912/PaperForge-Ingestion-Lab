@@ -4,7 +4,7 @@ import {
   buildExtractionUserPrompt,
   EXTRACTION_SYSTEM_INSTRUCTION,
 } from "../exp06/prompts.js";
-import { EXP07_PROMPT_VERSION } from "./schema.js";
+import { EXP07_PROMPT_VERSION, type SourceLocation } from "./schema.js";
 
 /**
  * EXP-07 revised extraction system instruction (exp07-prompt-v2):
@@ -37,8 +37,9 @@ export interface Exp07PromptBuildInput {
   regionId: string;
   visualKind: VisualRegionKind;
   documentFilename: string;
-  pageNumber: number;
-  normalizedBbox: NormalizedBBox;
+  pageNumber: number | null;
+  sourceLocation?: SourceLocation;
+  normalizedBbox: NormalizedBBox | null;
   approach: ExtractionApproach;
   targetInstruction: string;
   relevantNativeContext: string | null;
@@ -54,19 +55,27 @@ export function getSystemInstructionForVersion(
 
 export function buildDefaultTargetInstruction(
   visualKind: VisualRegionKind,
-  pageNumber: number,
+  pageNumber: number | null,
   approach: ExtractionApproach,
-  nearbyCaption?: string
+  nearbyCaption?: string,
+  sourceLocation?: SourceLocation
 ): string {
   const captionHint = nearbyCaption ? ` Nearby caption: "${nearbyCaption}".` : "";
+  const locationPhrase =
+    sourceLocation?.format === "docx"
+      ? `in DOCX element ${sourceLocation.structuralId}`
+      : sourceLocation?.format === "pptx"
+        ? `on slide ${sourceLocation.slideNumber} (${sourceLocation.slidePartPath})`
+        : `on page ${pageNumber ?? 1}`;
   if (approach === "A-full-page" || visualKind === "full-page") {
     return (
       `Extract all observable visual content, visible text, tables, mathematical expressions, ` +
-      `diagrams, and charts from full page ${pageNumber}. Preserve uncertainty and unreadable regions explicitly.`
+      `diagrams, and charts from full page ${pageNumber ?? 1}. Do not fabricate region-level coordinates. ` +
+      `Preserve uncertainty and unreadable regions explicitly.`
     );
   }
   return (
-    `Extract the isolated ${visualKind} region on page ${pageNumber} completely and faithfully, ` +
+    `Extract the isolated ${visualKind} region ${locationPhrase} completely and faithfully, ` +
     `preserving all visible labels, geometric orientations, arrow directions, exact table cell strings, ` +
     `chart axes/trends, and mathematical notation.${captionHint}`
   );
@@ -77,13 +86,25 @@ export function buildExp07UserPrompt(input: Exp07PromptBuildInput): string {
     return buildExtractionUserPrompt({
       regionId: input.regionId,
       documentFilename: input.documentFilename,
-      pageNumber: input.pageNumber,
-      normalizedBbox: input.normalizedBbox,
+      pageNumber: input.pageNumber ?? 1,
+      normalizedBbox: input.normalizedBbox ?? { x0: 0, y0: 0, x1: 1, y1: 1 },
       approach: input.approach,
       targetInstruction: input.targetInstruction,
       relevantNativeContext: input.relevantNativeContext,
     });
   }
+
+  const locationLine =
+    input.sourceLocation?.format === "docx"
+      ? `- sourceLocation: docx ${input.sourceLocation.structuralId} (section=${input.sourceLocation.section}; flow-based document with no physical page number)`
+      : input.sourceLocation?.format === "pptx"
+        ? `- sourceLocation: pptx slide ${input.sourceLocation.slideNumber} (${input.sourceLocation.slidePartPath}${input.sourceLocation.shapeId ? `, shapeId=${input.sourceLocation.shapeId}` : ""})`
+        : `- physicalPageNumber: ${input.pageNumber ?? 1}`;
+
+  const bboxLine =
+    input.normalizedBbox !== null
+      ? `- normalizedBbox (top-left displayed frame, 0..1): x0=${input.normalizedBbox.x0}, y0=${input.normalizedBbox.y0}, x1=${input.normalizedBbox.x1}, y1=${input.normalizedBbox.y1}`
+      : `- normalizedBbox: null (no fixed page-space bounding box; do not fabricate coordinates)`;
 
   const lines: string[] = [
     "Extract all observable content from the supplied visual image and return ONLY valid JSON matching the v2 schema.",
@@ -93,8 +114,8 @@ export function buildExp07UserPrompt(input: Exp07PromptBuildInput): string {
     `- regionId: ${input.regionId}`,
     `- visualKind: ${input.visualKind}`,
     `- sourceDocument: ${input.documentFilename}`,
-    `- physicalPageNumber: ${input.pageNumber}`,
-    `- normalizedBbox (top-left displayed page, 0..1): x0=${input.normalizedBbox.x0}, y0=${input.normalizedBbox.y0}, x1=${input.normalizedBbox.x1}, y1=${input.normalizedBbox.y1}`,
+    locationLine,
+    bboxLine,
     `- extractionApproach: ${input.approach}`,
     "",
     "TARGET VISUAL SPECIFICATION:",

@@ -38,6 +38,7 @@ export interface PdfJsExtractOptions {
   deadlineMs?: number;
   writeImages?: boolean;
   password?: string;
+  abortSignal?: AbortSignal;
 }
 
 const DEFAULT_RENDER_DPI = 150;
@@ -800,6 +801,9 @@ export async function extractWithPdfJs(
 
   const deadlineAt = options.deadlineMs ? startTotal + options.deadlineMs : null;
   const checkDeadline = (stage: string) => {
+    if (options.abortSignal?.aborted) {
+      throw new Error(`PDF extraction cancelled via AbortSignal during ${stage}`);
+    }
     if (deadlineAt !== null && performance.now() > deadlineAt) {
       throw new Error(`Extraction deadline (${options.deadlineMs}ms) exceeded during ${stage}`);
     }
@@ -824,6 +828,16 @@ export async function extractWithPdfJs(
   });
 
   let pdfDoc: pdfjsLib.PDFDocumentProxy | null = null;
+  const onAbort = () => {
+    void loadingTask.destroy().catch(() => {});
+  };
+  if (options.abortSignal) {
+    if (options.abortSignal.aborted) {
+      onAbort();
+    } else {
+      options.abortSignal.addEventListener("abort", onAbort, { once: true });
+    }
+  }
 
   try {
     checkDeadline("document-open");
@@ -1108,6 +1122,9 @@ export async function extractWithPdfJs(
 
     return docResult;
   } finally {
+    if (options.abortSignal) {
+      options.abortSignal.removeEventListener("abort", onAbort);
+    }
     try {
       if (pdfDoc) {
         await pdfDoc.cleanup();

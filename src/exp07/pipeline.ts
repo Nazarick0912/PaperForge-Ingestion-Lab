@@ -336,6 +336,7 @@ export async function ingestPdfHybrid(
         maxFileSizeBytes,
         deadlineMs: options.nativeDeadlineMs ?? 120_000,
         writeImages: true,
+        abortSignal: options.abortSignal,
       });
     } catch (err) {
       return buildUnusableDocument({
@@ -500,10 +501,12 @@ export async function ingestPdfHybrid(
         documentId,
         documentSha256: nativeDoc.fileHashSha256,
         physicalPageNumber: pageNum,
+        sourceLocation: { format: "pdf", physicalPageNumber: pageNum },
         regionId: params.regionId,
         visualKind: params.visualKind,
         assetKind: params.assetKind,
         relativePath: params.relPath ?? "",
+        mimeType: "image/png",
         imageSha256: exists ? sha256Hex(buf) : null,
         pixelWidth: params.width,
         pixelHeight: params.height,
@@ -641,12 +644,14 @@ export async function ingestPdfHybrid(
     const sortableBlocks: SortableBlock[] = [];
 
     // 3a. Always emit authoritative native text blocks first (NEVER replaced or modified by AI)
+    const pdfLoc = { format: "pdf" as const, physicalPageNumber: pageNum };
     for (const nb of page.nativeTextBlocks) {
       const prov: BlockProvenance = {
         documentId,
         documentFilename: nativeDoc.filename,
         documentSha256: nativeDoc.fileHashSha256,
         physicalPageNumber: pageNum,
+        sourceLocation: pdfLoc,
         normalizedBbox: nb.bbox,
         coordinateGranularity: "text-block",
         regionId: null,
@@ -671,6 +676,7 @@ export async function ingestPdfHybrid(
           blockId: `${documentId}-${nb.id}`,
           orderIndex: 0,
           physicalPageNumber: pageNum,
+          sourceLocation: pdfLoc,
           blockType: "native-text",
           text: nb.text,
           fontSizePt: nb.fontSizePt,
@@ -699,6 +705,7 @@ export async function ingestPdfHybrid(
         documentFilename: nativeDoc.filename,
         documentSha256: nativeDoc.fileHashSha256,
         physicalPageNumber: pageNum,
+        sourceLocation: pdfLoc,
         normalizedBbox:
           job.coordinateGranularity === "full-page" ? FULL_PAGE_BBOX : job.normalizedBbox,
         coordinateGranularity: job.coordinateGranularity,
@@ -729,6 +736,7 @@ export async function ingestPdfHybrid(
           blockId: `${documentId}-${job.regionId}-unresolved`,
           orderIndex: 0,
           physicalPageNumber: pageNum,
+          sourceLocation: pdfLoc,
           blockType: "unresolved-visual",
           visualKind: job.visualKind,
           resolutionState: state,
@@ -771,6 +779,7 @@ export async function ingestPdfHybrid(
             blockId: `${documentId}-${job.regionId}-vtext-${subIdx}`,
             orderIndex: 0,
             physicalPageNumber: pageNum,
+            sourceLocation: pdfLoc,
             blockType: "visually-recovered-text",
             lines: dedup.retainedLines,
             deduplicatedLineCount: dedup.deduplicatedLines.length,
@@ -789,6 +798,7 @@ export async function ingestPdfHybrid(
             blockId: `${documentId}-${job.regionId}-table-${subIdx}`,
             orderIndex: 0,
             physicalPageNumber: pageNum,
+            sourceLocation: pdfLoc,
             blockType: "table",
             table: tbl,
             provenance: prov,
@@ -806,6 +816,7 @@ export async function ingestPdfHybrid(
             blockId: `${documentId}-${job.regionId}-math-${subIdx}`,
             orderIndex: 0,
             physicalPageNumber: pageNum,
+            sourceLocation: pdfLoc,
             blockType: "mathematical-expression",
             expression: expr,
             provenance: prov,
@@ -823,6 +834,7 @@ export async function ingestPdfHybrid(
             blockId: `${documentId}-${job.regionId}-chart-${subIdx}`,
             orderIndex: 0,
             physicalPageNumber: pageNum,
+            sourceLocation: pdfLoc,
             blockType: "chart-observation",
             chartObservations: payload.chartObservations,
             optionalInterpretation: payload.optionalInterpretation,
@@ -855,6 +867,7 @@ export async function ingestPdfHybrid(
             blockId: `${documentId}-${job.regionId}-figure-${subIdx}`,
             orderIndex: 0,
             physicalPageNumber: pageNum,
+            sourceLocation: pdfLoc,
             blockType: "figure-description",
             contentClassification: payload.contentClassification,
             observableComponents: payload.observableComponents,
@@ -996,6 +1009,7 @@ export async function ingestPdfHybrid(
           documentFilename: nativeDoc.filename,
           documentSha256: nativeDoc.fileHashSha256,
           physicalPageNumber: pageNum,
+          sourceLocation: pdfLoc,
           normalizedBbox:
             job.coordinateGranularity === "full-page" ? FULL_PAGE_BBOX : job.normalizedBbox,
           coordinateGranularity: job.coordinateGranularity,
@@ -1103,6 +1117,7 @@ export async function ingestPdfHybrid(
             documentFilename: nativeDoc.filename,
             documentSha256: nativeDoc.fileHashSha256,
             physicalPageNumber: pageNum,
+            sourceLocation: pdfLoc,
             normalizedBbox:
               job.coordinateGranularity === "full-page" ? FULL_PAGE_BBOX : job.normalizedBbox,
             coordinateGranularity: job.coordinateGranularity,

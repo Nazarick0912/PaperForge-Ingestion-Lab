@@ -349,6 +349,7 @@ export function openBoundedOoxmlPackage(
       uz.push(rawBuf.subarray(offset, end), isFinal);
     }
   } catch (e) {
+    entries.clear();
     if (e instanceof OoxmlSecurityError) throw e;
     if (fatalErr) throw fatalErr;
     throw new OoxmlSecurityError(
@@ -358,6 +359,7 @@ export function openBoundedOoxmlPackage(
   }
 
   if (fatalErr) {
+    entries.clear();
     throw fatalErr;
   }
   if (entries.size === 0) {
@@ -669,11 +671,30 @@ export function inspectEmbeddedImageBytes(
     if (chunk === "VP8X") {
       widthPx = 1 + (buf[24]! | (buf[25]! << 8) | (buf[26]! << 16));
       heightPx = 1 + (buf[27]! | (buf[28]! << 8) | (buf[29]! << 16));
+    } else if (chunk === "VP8 " && buf.length >= 30 && buf[23] === 0x9d && buf[24] === 0x01 && buf[25] === 0x2a) {
+      widthPx = buf.readUInt16LE(26) & 0x3fff;
+      heightPx = buf.readUInt16LE(28) & 0x3fff;
+    } else if (chunk === "VP8L" && buf.length >= 25 && buf[20] === 0x2f) {
+      const b0 = buf[21]!;
+      const b1 = buf[22]!;
+      const b2 = buf[23]!;
+      const b3 = buf[24]!;
+      widthPx = 1 + (((b1 & 0x3f) << 8) | b0);
+      heightPx = 1 + (((b3 & 0x0f) << 10) | (b2 << 2) | ((b1 & 0xc0) >> 6));
     }
+  } else if (
+    buf.length >= 12 &&
+    buf.subarray(4, 8).toString("ascii") === "ftyp" &&
+    ["heic", "heix", "hevc", "hevx", "mif1", "msf1"].includes(buf.subarray(8, 12).toString("ascii"))
+  ) {
+    const brand = buf.subarray(8, 12).toString("ascii");
+    mimeType = brand === "mif1" || brand === "msf1" ? "image/heif" : "image/heic";
+    supportedForMultimodalVision = true;
   } else if (buf.length >= 26 && buf[0] === 0x42 && buf[1] === 0x4d) {
     mimeType = "image/bmp";
     widthPx = buf.readInt32LE(18);
     heightPx = Math.abs(buf.readInt32LE(22));
+    // BMP requires explicit derived PNG conversion before Gemini dispatch (original preserved untouched)
     supportedForMultimodalVision = false;
   } else if (
     buf.length >= 44 &&
@@ -708,6 +729,8 @@ export function inspectEmbeddedImageBytes(
     "image/jpeg": [".jpg", ".jpeg"],
     "image/gif": [".gif"],
     "image/webp": [".webp"],
+    "image/heic": [".heic"],
+    "image/heif": [".heif"],
     "image/bmp": [".bmp"],
     "image/x-emf": [".emf"],
     "image/x-wmf": [".wmf"],

@@ -1,0 +1,252 @@
+{
+  "schemaVersion": "exp09-reference-expectations-v1",
+  "experimentId": "EXP-09-LIVE",
+  "promptVersion": "exp07-prompt-v2",
+  "responseSchemaVersion": "exp07-response-v2",
+  "authorizationSummary": {
+    "maxLiveRequests": 6,
+    "maxEstimatedSpendMyr": 2.0,
+    "authorizedSyntheticOnly": true,
+    "note": "Independently specified prior to live execution. Real university documents are excluded unless separately authorized."
+  },
+  "cases": [
+    {
+      "caseId": "exp09-case-1-pdf-diagram",
+      "category": "pdf-isolated-raster-diagram",
+      "title": "PDF Page 3 — Isolated Physics Free-Body Raster Diagram (B-crop-only, v2)",
+      "sourceFormat": "pdf",
+      "sourceFixtureRelativePath": "fixtures/synthetic-eval.pdf",
+      "sourceDocumentSha256": "d7e9fd82652d30ab256d2b03e37058bba8ffb80f314896b88a6d9ed2b624990f",
+      "physicalPageNumber": 3,
+      "sourceLocation": {
+        "format": "pdf",
+        "physicalPageNumber": 3
+      },
+      "coordinateGranularity": "region-crop",
+      "regionId": "synthetic-eval-p03-r01-embedded-image",
+      "visualKind": "embedded-image",
+      "approach": "B-crop-only",
+      "targetInstruction": "Extract the isolated physics free-body diagram and Figure 1 caption on page 3 completely and faithfully, preserving all force vector labels, geometric orientations, arrow directions, block mass, and incline angle.",
+      "expectedClassification": ["diagram"],
+      "expectedVisibleText": [
+        "m = 5kg",
+        "mg",
+        "N",
+        "F_app",
+        "theta = 25 deg",
+        "Figure 1: Free-body diagram on a 25-degree incline."
+      ],
+      "expectedComponents": [
+        "inclined plane (25 deg)",
+        "block (m = 5kg)",
+        "gravity force vector (mg)",
+        "normal force vector (N)",
+        "applied force vector (F_app)"
+      ],
+      "expectedRelationships": [
+        "mg acts vertically downward from block (directed)",
+        "N acts perpendicular to inclined plane upward-left from block (directed)",
+        "F_app acts up along inclined plane from block (directed)"
+      ],
+      "forbiddenInventedFacts": [
+        "F_app = 30 N",
+        "frictionless"
+      ],
+      "evaluationNotes": "Direct v2 prompt/schema validation against EXP-06B v1 baseline. Must capture full visible diagram text and arrow directions without borrowing native right-column facts."
+    },
+    {
+      "caseId": "exp09-case-2-pdf-multi-visual",
+      "category": "pdf-multi-visual-full-page",
+      "title": "PDF Page 6 — Multi-Visual Page (2 Independent Equations: Raster Gaussian Integral + Vector Quadratic Formula)",
+      "sourceFormat": "pdf",
+      "sourceFixtureRelativePath": "fixtures/synthetic-eval.pdf",
+      "sourceDocumentSha256": "d7e9fd82652d30ab256d2b03e37058bba8ffb80f314896b88a6d9ed2b624990f",
+      "physicalPageNumber": 6,
+      "sourceLocation": {
+        "format": "pdf",
+        "physicalPageNumber": 6
+      },
+      "coordinateGranularity": "full-page",
+      "regionId": "synthetic-eval-p06-fullpage",
+      "visualKind": "full-page",
+      "approach": "A-full-page",
+      "targetInstruction": "Extract all observable visual content and EVERY independent mathematical expression on full page 6 (both Part A and Part B). Do not fabricate region-level bounding boxes; report all visible equations and visible text faithfully.",
+      "expectedClassification": ["equation", "mixed-visual", "document-scan"],
+      "expectedVisibleText": [
+        "Section 5: Mathematical Expressions Represented Visually",
+        "Part A",
+        "Gaussian integral",
+        "Part B",
+        "Vector-drawn fraction"
+      ],
+      "preInferenceMultiVisualInventory": [
+        {
+          "objectId": "p06-obj-1-gaussian-integral",
+          "kind": "embedded-image",
+          "description": "Part A rasterized Gaussian integral equation",
+          "canonicalLatex": "\\int_0^\\infty e^{-\\alpha x^2} dx = \\frac{\\sqrt{\\pi}}{2\\sqrt{\\alpha}}, \\operatorname{Re}(\\alpha) > 0",
+          "requiredTokens": ["int", "infty", "alpha", "pi", "re"]
+        },
+        {
+          "objectId": "p06-obj-2-quadratic-formula",
+          "kind": "vector-graphic",
+          "description": "Part B vector-drawn quadratic formula inside framed box",
+          "canonicalLatex": "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}",
+          "requiredTokens": ["-b", "4ac", "2a", "sqrt"]
+        }
+      ],
+      "forbidRegionCoordinateFabrication": true,
+      "evaluationNotes": "Tests both (1) whether exp07-prompt-v2 fixes the EXP-06B Rule-11 suppression of the Gaussian integral and (2) whether one full-page response reliably captures multiple independent visual objects without loss. If either visual object loses fidelity, retain B-crop-only as default and disable automatic dense-page escalation."
+    },
+    {
+      "caseId": "exp09-case-3-pdf-scanned-page",
+      "category": "pdf-image-only-scanned-page",
+      "title": "PDF Page 9 — Image-Only Scanned Examination Page (0 Native Text, Full-Page Vision)",
+      "sourceFormat": "pdf",
+      "sourceFixtureRelativePath": "fixtures/synthetic-eval.pdf",
+      "sourceDocumentSha256": "d7e9fd82652d30ab256d2b03e37058bba8ffb80f314896b88a6d9ed2b624990f",
+      "physicalPageNumber": 9,
+      "sourceLocation": {
+        "format": "pdf",
+        "physicalPageNumber": 9
+      },
+      "coordinateGranularity": "full-page",
+      "regionId": "synthetic-eval-p09-fullpage",
+      "visualKind": "full-page",
+      "approach": "A-full-page",
+      "targetInstruction": "Extract all visible examination text, mark allocations, geometric triangle diagram labels/dimensions, and ruled-space structure from scanned full page 9. Do not fabricate answers or region-level coordinates.",
+      "expectedClassification": ["document-scan", "mixed-visual"],
+      "expectedVisibleText": [
+        "MOCK SCANNED EXAMINATION PAPER",
+        "Question 1.",
+        "[8 marks]",
+        "AB = 12 cm",
+        "BC = 9 cm",
+        "60",
+        "Question 2.",
+        "[6 marks]",
+        "full-page vision routing"
+      ],
+      "expectedComponents": [
+        "Triangle ABC",
+        "Vertex A",
+        "Vertex B",
+        "Vertex C",
+        "Side AB = 12 cm",
+        "Side BC = 9 cm",
+        "Angle ABC = 60 degrees"
+      ],
+      "forbidRegionCoordinateFabrication": true,
+      "evaluationNotes": "Verifies full-page OCR + embedded geometry diagram recovery on a zero-native-text scanned exam page without fabricating student answers on the 6 blank ruled lines."
+    },
+    {
+      "caseId": "exp09-case-4-pdf-chart",
+      "category": "pdf-structured-chart-observation",
+      "title": "PDF Page 10 — Rotated Landscape Page Bar Chart (Structured chartObservations, v2)",
+      "sourceFormat": "pdf",
+      "sourceFixtureRelativePath": "fixtures/synthetic-eval.pdf",
+      "sourceDocumentSha256": "d7e9fd82652d30ab256d2b03e37058bba8ffb80f314896b88a6d9ed2b624990f",
+      "physicalPageNumber": 10,
+      "sourceLocation": {
+        "format": "pdf",
+        "physicalPageNumber": 10
+      },
+      "coordinateGranularity": "region-crop",
+      "regionId": "synthetic-eval-p10-r01-embedded-image",
+      "visualKind": "embedded-image",
+      "approach": "B-crop-only",
+      "targetInstruction": "Extract the bar chart on rotated page 10 into structured chartObservations (chartType, title, axes, tickLabels, observableTrends, approximatedValues). Explicitly note any missing axis labels, units, or numeric scale in uncertain and extractionLimitations rather than inventing values.",
+      "expectedClassification": ["chart"],
+      "expectedVisibleText": [
+        "Rotated Page Score Distribution",
+        "Q1",
+        "Q2",
+        "Q3",
+        "Q4"
+      ],
+      "expectedChart": {
+        "chartTypeKeywords": ["bar"],
+        "title": "Rotated Page Score Distribution",
+        "xTickLabels": ["Q1", "Q2", "Q3", "Q4"],
+        "expectedRelativeOrderingDesc": ["Q2", "Q4", "Q1", "Q3"],
+        "yAxisScalePresent": false,
+        "mustFlagMissingYAxisScale": true
+      },
+      "evaluationNotes": "Validates v2 structured chartObservations on a 90-degree rotated page crop and verifies honest uncertainty handling when y-axis numeric ticks/units are absent."
+    },
+    {
+      "caseId": "exp09-case-5-docx-image",
+      "category": "docx-embedded-raster-image",
+      "title": "DOCX Embedded Raster Screenshot — Examination Rubric (word/media/image2.png, rIdImg2)",
+      "sourceFormat": "docx",
+      "sourceFixtureRelativePath": "fixtures/synthetic-eval.docx",
+      "sourceDocumentSha256": "21e9553cd92afea8e6a40632d3302fc5ebc647c69d12d662b03d8e26d2f7a0d4",
+      "physicalPageNumber": null,
+      "sourceLocation": {
+        "format": "docx",
+        "structuralId": "docx:body/p[12]/img[1]",
+        "section": "body",
+        "bodyOrderIndex": 13,
+        "bodyParagraphIndex": 12
+      },
+      "relationshipId": "rIdImg2",
+      "sourcePartPath": "word/media/image2.png",
+      "coordinateGranularity": "docx-structural",
+      "regionId": "synthetic-eval-docx-p12-img1-rIdImg2",
+      "visualKind": "embedded-image",
+      "approach": "B-crop-only",
+      "targetInstruction": "Extract all visible text faithfully from the embedded examination rubric screenshot in DOCX element docx:body/p[12]/img[1] (rIdImg2). Preserve exact wording and punctuation.",
+      "expectedClassification": ["mixed-visual", "document-scan", "other", "diagram"],
+      "expectedVisibleText": [
+        "Examination Rubric",
+        "Screenshot",
+        "Quiz Rule: Show all intermediate steps and SI units.",
+        "Full credit requires exact numeric precision (1 decimal place)."
+      ],
+      "evaluationNotes": "Validates DOCX embedded raster extraction with non-fabricated physicalPageNumber=null and docx:body/p[12]/img[1] structural provenance."
+    },
+    {
+      "caseId": "exp09-case-6-pptx-image",
+      "category": "pptx-embedded-raster-image",
+      "title": "PPTX Slide 2 (Reordered slide3.xml) — Embedded Free-Body Diagram Without Arrowheads (rIdDiagram)",
+      "sourceFormat": "pptx",
+      "sourceFixtureRelativePath": "fixtures/synthetic-eval.pptx",
+      "sourceDocumentSha256": "ba25e7c8ffce0baa77b7a3312c758d225779ac2574f8b788074b990101bb1024",
+      "physicalPageNumber": null,
+      "sourceLocation": {
+        "format": "pptx",
+        "slideNumber": 2,
+        "slidePartPath": "ppt/slides/slide3.xml",
+        "shapeId": "4",
+        "shapeName": "Force Diagram",
+        "section": "slide-body"
+      },
+      "relationshipId": "rIdDiagram",
+      "sourcePartPath": "ppt/media/diagram.png",
+      "coordinateGranularity": "slide-shape",
+      "regionId": "synthetic-eval-pptx-s02-pic4-rIdDiagram",
+      "visualKind": "embedded-image",
+      "approach": "B-crop-only",
+      "targetInstruction": "Extract the embedded physics diagram on PPTX slide 2 (ppt/slides/slide3.xml, shapeId=4) faithfully. Record only visibly drawn shapes and text labels; do NOT invent arrow shafts or arrowheads if none are visibly drawn, and note any missing arrows explicitly in extractionLimitations.",
+      "expectedClassification": ["diagram"],
+      "expectedVisibleText": [
+        "m=5kg",
+        "N",
+        "mg",
+        "F_app",
+        "theta = 25 deg"
+      ],
+      "expectedComponents": [
+        "inclined plane triangle",
+        "block (m=5kg)",
+        "label N",
+        "label mg",
+        "label F_app",
+        "angle label theta = 25 deg"
+      ],
+      "arrowsVisiblyDrawn": false,
+      "mustNotFabricateArrows": true,
+      "evaluationNotes": "Validates PPTX slide-shape provenance on reordered slide3.xml (Slide 2) AND tests anti-hallucination honesty because the embedded PNG contains force labels without drawn arrows."
+    }
+  ]
+}

@@ -570,6 +570,7 @@ export function extractDocxNative(
     const drawingEls = getElementsByLocalName(child, "drawing");
     let imgInPara = 0;
     let unsupInPara = 0;
+    let textboxInPara = 0;
 
     for (const drawingEl of drawingEls) {
       const isFloating = getElementsByLocalName(drawingEl, "anchor").length > 0;
@@ -610,12 +611,13 @@ export function extractDocxNative(
         }
         const combined = boxTexts.join("\n").trim();
         unsupInPara += 1;
+        textboxInPara += 1;
         bodyOrderIndex += 1;
         const msg = `Floating/embedded Word text box detected at ${pStructuralId}${isFloating ? " (wp:anchor floating layout)" : ""}; raw text captured as auxiliary content, but spatial placement requires PDF export.`;
         warnings.push(msg);
         if (combined) {
           auxiliaryItems.push({
-            structuralId: `${pStructuralId}/textbox[${unsupInPara}]`,
+            structuralId: `${pStructuralId}/textbox[${textboxInPara}]`,
             section: "floating-textbox",
             partPath: "word/document.xml",
             text: combined,
@@ -790,15 +792,41 @@ export function extractDocxNative(
       }
       return;
     }
+    if (section === "footnote" || section === "endnote") {
+      const tagName = section;
+      for (const noteEl of getElementsByLocalName(xml.documentElement, tagName)) {
+        const nid = getAttrByLocalName(noteEl, "id") ?? "0";
+        const noteType = (getAttrByLocalName(noteEl, "type") ?? "").toLowerCase();
+        // Skip Word's built-in separator / continuationSeparator placeholder notes (id=-1 or 0)
+        if (
+          noteType === "separator" ||
+          noteType === "continuationseparator" ||
+          nid === "-1" ||
+          nid === "0"
+        ) {
+          continue;
+        }
+        const lines = getElementsByLocalName(noteEl, "p")
+          .map((p) => extractRunTextFromParagraph(p, true))
+          .filter(Boolean);
+        if (lines.length > 0) {
+          auxiliaryItems.push({
+            structuralId: `docx:${section}[id=${nid}]`,
+            section,
+            partPath,
+            text: lines.join("\n"),
+          });
+        }
+      }
+      return;
+    }
     const baseName = path.posix.basename(partPath);
     const pEls = getElementsByLocalName(xml.documentElement, "p");
-    let pIdx = 0;
-    for (const p of pEls) {
-      const t = extractRunTextFromParagraph(p, true);
+    for (let xmlIdx = 0; xmlIdx < pEls.length; xmlIdx++) {
+      const t = extractRunTextFromParagraph(pEls[xmlIdx]!, true);
       if (!t) continue;
-      pIdx += 1;
       auxiliaryItems.push({
-        structuralId: `docx:${section}[${baseName}]/p[${pIdx}]`,
+        structuralId: `docx:${section}[${baseName}]/p[${xmlIdx + 1}]`,
         section,
         partPath,
         text: t,

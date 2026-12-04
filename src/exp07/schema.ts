@@ -212,6 +212,19 @@ export type SourceLocation =
       section: "slide-body" | "speaker-notes";
     };
 
+export interface DerivedImageRecord {
+  derivedRelativePath: string;
+  derivedMimeType: "image/png";
+  derivedImageSha256: string;
+  derivedPixelWidth: number;
+  derivedPixelHeight: number;
+  derivedEncodedBytes: number;
+  transformation: "raster-transcode-to-png";
+  sourceMimeType: string;
+  sourceImageSha256: string;
+  reason: string;
+}
+
 export interface VisualAssetRecord {
   assetId: string;
   documentId: string;
@@ -230,6 +243,8 @@ export interface VisualAssetRecord {
   associatedCaption?: string | null;
   emuDimensions?: { widthEmu: number | null; heightEmu: number | null };
   supportedForMultimodalVision?: boolean;
+  /** Populated ONLY when a safe raster conversion produced a separate derived PNG; original asset remains untouched. */
+  derivedImage?: DerivedImageRecord;
   imageSha256: string | null;
   pixelWidth: number;
   pixelHeight: number;

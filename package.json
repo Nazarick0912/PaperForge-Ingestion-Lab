@@ -19,7 +19,11 @@
     "exp07:test": "tsc && node dist/exp07/test-pipeline.js",
     "exp07:corpus": "tsc && node dist/exp07/run-corpus.js",
     "exp08:generate-fixtures": "tsc && node dist/exp08/generate-office-fixtures.js",
-    "exp08:test": "tsc && node dist/exp08/test-office.js"
+    "exp08:test": "tsc && node dist/exp08/test-office.js",
+    "exp09:dry-run": "tsc && node dist/exp09/run-exp09.js --mode dry-run",
+    "exp09:mock": "tsc && node dist/exp09/run-exp09.js --mode mock",
+    "exp09:live": "tsc && node dist/exp09/run-exp09.js --mode live --verify-models",
+    "exp09:test": "tsc && node dist/exp09/test-acceptance.js"
   },
   "engines": {
     "node": ">=24.0.0"

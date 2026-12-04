@@ -149,17 +149,152 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, Number(v.toFixed(4))));
 }
 
+type PptxCoordTransform =
+  | {
+      kind: "affine";
+      scaleX: number;
+      scaleY: number;
+      offsetX: number;
+      offsetY: number;
+    }
+  | {
+      kind: "unsupported";
+      reason: string;
+    };
+
+const IDENTITY_PPTX_TRANSFORM: PptxCoordTransform = {
+  kind: "affine",
+  scaleX: 1,
+  scaleY: 1,
+  offsetX: 0,
+  offsetY: 0,
+};
+
+function getXfrmElement(containerEl: XmlElement): XmlElement | undefined {
+  const spPr =
+    getDirectChildElements(containerEl, "spPr")[0] ??
+    getDirectChildElements(containerEl, "grpSpPr")[0];
+  return (
+    getDirectChildElements(spPr ?? null, "xfrm")[0] ??
+    getDirectChildElements(containerEl, "xfrm")[0]
+  );
+}
+
+function detectUnsupportedXfrmFlags(xfrm: XmlElement): string | null {
+  const rawRot = getAttrByLocalName(xfrm, "rot");
+  const rot = rawRot !== null ? Number(rawRot) : 0;
+  const flipH = getAttrByLocalName(xfrm, "flipH");
+  const flipV = getAttrByLocalName(xfrm, "flipV");
+  const isRotated = Number.isFinite(rot) && Math.abs(rot % (360 * 60_000)) > 0;
+  const isFlipH = flipH === "1" || flipH?.toLowerCase() === "true";
+  const isFlipV = flipV === "1" || flipV?.toLowerCase() === "true";
+  if (!isRotated && !isFlipH && !isFlipV) return null;
+  const flags: string[] = [];
+  if (isRotated) flags.push(`rot=${rot}`);
+  if (isFlipH) flags.push("flipH=1");
+  if (isFlipV) flags.push("flipV=1");
+  return flags.join(", ");
+}
+
+/**
+ * Composes an ECMA-376 <p:grpSp> child-space transform (off/ext + chOff/chExt) onto its parent transform.
+ * - Axis-aligned scale + translate groups compose cleanly to arbitrary nesting depth.
+ * - Rotated, flipped, or degenerate (chExt <= 0) groups return an explicit unsupported sentinel so
+ *   callers NEVER emit inaccurate normalized bounding boxes.
+ */
+function composeGroupTransform(
+  grpNode: XmlElement,
+  parentTransform: PptxCoordTransform,
+  slideWarnings: string[],
+  slideNumber: number,
+  groupName: string
+): PptxCoordTransform {
+  if (parentTransform.kind === "unsupported") {
+    return parentTransform;
+  }
+  const xfrm = getXfrmElement(grpNode);
+  if (!xfrm) {
+    return parentTransform;
+  }
+  const unsupportedFlags = detectUnsupportedXfrmFlags(xfrm);
+  if (unsupportedFlags) {
+    const reason = `Slide ${slideNumber} grouped shape "${groupName}" uses unsupported non-axis-aligned transform (${unsupportedFlags}); omitting child normalizedBbox and preserving slide-level provenance.`;
+    slideWarnings.push(reason);
+    return { kind: "unsupported", reason };
+  }
+  const off = getDirectChildElements(xfrm, "off")[0];
+  const ext = getDirectChildElements(xfrm, "ext")[0];
+  if (!off || !ext) {
+    return parentTransform;
+  }
+  const gx = Number(getAttrByLocalName(off, "x"));
+  const gy = Number(getAttrByLocalName(off, "y"));
+  const gcx = Number(getAttrByLocalName(ext, "cx"));
+  const gcy = Number(getAttrByLocalName(ext, "cy"));
+  if (![gx, gy, gcx, gcy].every(Number.isFinite) || gcx <= 0 || gcy <= 0) {
+    const reason = `Slide ${slideNumber} grouped shape "${groupName}" has invalid group extents (cx=${gcx}, cy=${gcy}); falling back to slide-level provenance.`;
+    slideWarnings.push(reason);
+    return { kind: "unsupported", reason };
+  }
+
+  const chOff = getDirectChildElements(xfrm, "chOff")[0];
+  const chExt = getDirectChildElements(xfrm, "chExt")[0];
+  if (!chOff && !chExt) {
+    // Omitted chOff/chExt defaults to identity mapping relative to group space
+    return parentTransform;
+  }
+  if (!chOff || !chExt) {
+    const reason = `Slide ${slideNumber} grouped shape "${groupName}" specifies partial chOff/chExt; falling back to slide-level provenance.`;
+    slideWarnings.push(reason);
+    return { kind: "unsupported", reason };
+  }
+  const chx = Number(getAttrByLocalName(chOff, "x"));
+  const chy = Number(getAttrByLocalName(chOff, "y"));
+  const chcx = Number(getAttrByLocalName(chExt, "cx"));
+  const chcy = Number(getAttrByLocalName(chExt, "cy"));
+  if (![chx, chy, chcx, chcy].every(Number.isFinite) || chcx <= 0 || chcy <= 0) {
+    const reason = `Slide ${slideNumber} grouped shape "${groupName}" has non-positive child coordinate extents (chExt=${chcx}x${chcy}); omitting child normalizedBbox and preserving slide-level provenance.`;
+    slideWarnings.push(reason);
+    return { kind: "unsupported", reason };
+  }
+
+  const localScaleX = gcx / chcx;
+  const localScaleY = gcy / chcy;
+  const localOffsetX = gx - chx * localScaleX;
+  const localOffsetY = gy - chy * localScaleY;
+
+  return {
+    kind: "affine",
+    scaleX: parentTransform.scaleX * localScaleX,
+    scaleY: parentTransform.scaleY * localScaleY,
+    offsetX: parentTransform.offsetX + parentTransform.scaleX * localOffsetX,
+    offsetY: parentTransform.offsetY + parentTransform.scaleY * localOffsetY,
+  };
+}
+
 function extractNormalizedXfrm(
   containerEl: XmlElement,
   slideW: number | null,
-  slideH: number | null
+  slideH: number | null,
+  parentTransform: PptxCoordTransform = IDENTITY_PPTX_TRANSFORM,
+  slideWarnings?: string[],
+  shapeLabel?: string
 ): NormalizedBBox | null {
   if (!slideW || !slideH || slideW <= 0 || slideH <= 0) return null;
-  const spPr = getDirectChildElements(containerEl, "spPr")[0] ?? getDirectChildElements(containerEl, "grpSpPr")[0];
-  const xfrm =
-    getDirectChildElements(spPr ?? null, "xfrm")[0] ??
-    getDirectChildElements(containerEl, "xfrm")[0];
+  if (parentTransform.kind === "unsupported") {
+    return null;
+  }
+  const xfrm = getXfrmElement(containerEl);
   if (!xfrm) return null;
+  const unsupportedFlags = detectUnsupportedXfrmFlags(xfrm);
+  if (unsupportedFlags) {
+    if (slideWarnings && shapeLabel) {
+      slideWarnings.push(
+        `${shapeLabel} uses unsupported non-axis-aligned transform (${unsupportedFlags}); omitting normalizedBbox and preserving slide-level provenance.`
+      );
+    }
+    return null;
+  }
   const off = getDirectChildElements(xfrm, "off")[0];
   const ext = getDirectChildElements(xfrm, "ext")[0];
   if (!off || !ext) return null;
@@ -168,11 +303,20 @@ function extractNormalizedXfrm(
   const cx = Number(getAttrByLocalName(ext, "cx"));
   const cy = Number(getAttrByLocalName(ext, "cy"));
   if (![x, y, cx, cy].every(Number.isFinite) || cx <= 0 || cy <= 0) return null;
+
+  const slideX = x * parentTransform.scaleX + parentTransform.offsetX;
+  const slideY = y * parentTransform.scaleY + parentTransform.offsetY;
+  const slideCx = cx * parentTransform.scaleX;
+  const slideCy = cy * parentTransform.scaleY;
+  if (![slideX, slideY, slideCx, slideCy].every(Number.isFinite) || slideCx <= 0 || slideCy <= 0) {
+    return null;
+  }
+
   return {
-    x0: clamp01(x / slideW),
-    y0: clamp01(y / slideH),
-    x1: clamp01((x + cx) / slideW),
-    y1: clamp01((y + cy) / slideH),
+    x0: clamp01(slideX / slideW),
+    y0: clamp01(slideY / slideH),
+    x1: clamp01((slideX + slideCx) / slideW),
+    y1: clamp01((slideY + slideCy) / slideH),
   };
 }
 
@@ -422,7 +566,11 @@ export function extractPptxNative(
     const groupedShapes: PptxGroupedShapeItem[] = [];
     const unsupportedVisuals: PptxUnsupportedVisualItem[] = [];
 
-    const inspectShapeTree = (container: XmlElement | undefined, parentGroupId?: string) => {
+    const inspectShapeTree = (
+      container: XmlElement | undefined,
+      parentGroupId?: string,
+      currentTransform: PptxCoordTransform = IDENTITY_PPTX_TRANSFORM
+    ) => {
       if (!container) return;
       for (const node of getDirectChildElements(container)) {
         const ln = node.localName || node.nodeName.split(":").pop();
@@ -433,7 +581,14 @@ export function extractPptxNative(
           const shapeName = getAttrByLocalName(cNvPr ?? null, "name") ?? `Shape ${shapeId}`;
           const phEl = getElementsByLocalName(node, "ph")[0];
           const phType = (getAttrByLocalName(phEl ?? null, "type") ?? "").toLowerCase();
-          const bbox = extractNormalizedXfrm(node, slideWidthEmu, slideHeightEmu);
+          const bbox = extractNormalizedXfrm(
+            node,
+            slideWidthEmu,
+            slideHeightEmu,
+            currentTransform,
+            slideWarnings,
+            `Slide ${slideNumber} shape "${shapeName}" (id=${shapeId})`
+          );
           const text = extractDrawingText(getDirectChildElements(node, "txBody")[0]);
           if (text.length > 0) {
             const role: PptxTextShapeItem["role"] = parentGroupId
@@ -457,7 +612,14 @@ export function extractPptxNative(
           const shapeId = getAttrByLocalName(cNvPr ?? null, "id") ?? `pic-${images.length + 1}`;
           const shapeName = getAttrByLocalName(cNvPr ?? null, "name") ?? `Picture ${shapeId}`;
           const altText = getAttrByLocalName(cNvPr ?? null, "descr") ?? null;
-          const bbox = extractNormalizedXfrm(node, slideWidthEmu, slideHeightEmu);
+          const bbox = extractNormalizedXfrm(
+            node,
+            slideWidthEmu,
+            slideHeightEmu,
+            currentTransform,
+            slideWarnings,
+            `Slide ${slideNumber} picture "${shapeName}" (id=${shapeId})`
+          );
           const blip = getElementsByLocalName(node, "blip")[0];
           const rEmbed = getAttrByLocalName(blip ?? null, "embed");
           const rLink = getAttrByLocalName(blip ?? null, "link");
@@ -540,7 +702,14 @@ export function extractPptxNative(
           const tailEnd = getElementsByLocalName(node, "tailEnd")[0];
           const headType = getAttrByLocalName(headEnd ?? null, "type") ?? "none";
           const tailType = getAttrByLocalName(tailEnd ?? null, "type") ?? "none";
-          const bbox = extractNormalizedXfrm(node, slideWidthEmu, slideHeightEmu);
+          const bbox = extractNormalizedXfrm(
+            node,
+            slideWidthEmu,
+            slideHeightEmu,
+            currentTransform,
+            slideWarnings,
+            `Slide ${slideNumber} connector "${shapeName}" (id=${shapeId})`
+          );
 
           connectors.push({
             shapeId,
@@ -555,9 +724,23 @@ export function extractPptxNative(
           const cNvPr = getElementsByLocalName(node, "cNvPr")[0];
           const groupId = getAttrByLocalName(cNvPr ?? null, "id") ?? `grp-${groupedShapes.length + 1}`;
           const groupName = getAttrByLocalName(cNvPr ?? null, "name") ?? `Group ${groupId}`;
-          const bbox = extractNormalizedXfrm(node, slideWidthEmu, slideHeightEmu);
+          const bbox = extractNormalizedXfrm(
+            node,
+            slideWidthEmu,
+            slideHeightEmu,
+            currentTransform,
+            slideWarnings,
+            `Slide ${slideNumber} group "${groupName}" (id=${groupId})`
+          );
+          const childTransform = composeGroupTransform(
+            node,
+            currentTransform,
+            slideWarnings,
+            slideNumber,
+            groupName
+          );
           const beforeTextCount = textShapes.length;
-          inspectShapeTree(node, groupId);
+          inspectShapeTree(node, groupId, childTransform);
           const groupChildren = textShapes.slice(beforeTextCount);
           groupedShapes.push({
             groupId,
@@ -579,7 +762,14 @@ export function extractPptxNative(
           const cNvPr = getElementsByLocalName(node, "cNvPr")[0];
           const shapeId = getAttrByLocalName(cNvPr ?? null, "id") ?? `gf-${slideNumber}`;
           const shapeName = getAttrByLocalName(cNvPr ?? null, "name") ?? `Graphic ${shapeId}`;
-          const bbox = extractNormalizedXfrm(node, slideWidthEmu, slideHeightEmu);
+          const bbox = extractNormalizedXfrm(
+            node,
+            slideWidthEmu,
+            slideHeightEmu,
+            currentTransform,
+            slideWarnings,
+            `Slide ${slideNumber} graphicFrame "${shapeName}" (id=${shapeId})`
+          );
 
           const tblEl = getElementsByLocalName(node, "tbl")[0];
           if (tblEl) {
