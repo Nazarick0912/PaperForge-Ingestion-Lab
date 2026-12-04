@@ -5,28 +5,35 @@ export interface NetworkOperationLogEntry {
   outcome: string;
   durationMs: number;
   countedTowardInferenceBudget: boolean;
+  projectedMaxCostMyr?: number | null;
   estimatedCostMyr?: number | null;
+  potentialChargeableCostMyr?: number | null;
 }
 
 export interface PreflightImageCheck {
   byteLength: number;
   widthPx: number;
   heightPx: number;
+  /** Conservative worst-case cost (MYR) projected BEFORE dispatching the request. */
+  projectedMaxRequestCostMyr?: number;
 }
 
 export interface BudgetGuardInitialState {
   priorAttemptedRequests?: number;
   priorEstimatedSpendMyr?: number;
+  priorPotentialChargeableReserveMyr?: number;
   maxEstimatedSpendMyr?: number;
 }
 
 export class RequestBudgetGuard {
   private readonly priorAttempted: number;
   private readonly priorSpendMyr: number;
+  private readonly priorReserveMyr: number;
   private sessionAttempted = 0;
   private sessionSucceeded = 0;
   private sessionFailed = 0;
   private sessionEstimatedSpendMyr = 0;
+  private sessionPotentialChargeableReserveMyr = 0;
   private halted = false;
   private haltCategory: "quota-or-billing" | "spend-cap" | null = null;
   private stopReason: string | null = null;
@@ -42,12 +49,13 @@ export class RequestBudgetGuard {
   ) {
     this.priorAttempted = Math.max(0, initial?.priorAttemptedRequests ?? 0);
     this.priorSpendMyr = Math.max(0, initial?.priorEstimatedSpendMyr ?? 0);
+    this.priorReserveMyr = Math.max(0, initial?.priorPotentialChargeableReserveMyr ?? 0);
     this.maxEstimatedSpendMyr = initial?.maxEstimatedSpendMyr ?? 5.0;
 
-    if (this.priorSpendMyr >= this.maxEstimatedSpendMyr) {
+    if (this.getCumulativeCommittedSpendMyr() >= this.maxEstimatedSpendMyr) {
       this.halted = true;
       this.haltCategory = "spend-cap";
-      this.stopReason = `Persisted cumulative estimated spend (RM${this.priorSpendMyr.toFixed(4)}) already reached RM${this.maxEstimatedSpendMyr.toFixed(2)} experimental budget.`;
+      this.stopReason = `Persisted conservative committed spend (RM${this.getCumulativeCommittedSpendMyr().toFixed(4)}) already reached RM${this.maxEstimatedSpendMyr.toFixed(2)} experimental budget.`;
     }
   }
 
@@ -57,6 +65,17 @@ export class RequestBudgetGuard {
 
   public getCumulativeEstimatedSpendMyr(): number {
     return Number((this.priorSpendMyr + this.sessionEstimatedSpendMyr).toFixed(6));
+  }
+
+  public getCumulativePotentialChargeableReserveMyr(): number {
+    return Number((this.priorReserveMyr + this.sessionPotentialChargeableReserveMyr).toFixed(6));
+  }
+
+  /** Sum of measured spend + conservative chargeable reserves for failed/interrupted unknown-usage calls. */
+  public getCumulativeCommittedSpendMyr(): number {
+    return Number(
+      (this.getCumulativeEstimatedSpendMyr() + this.getCumulativePotentialChargeableReserveMyr()).toFixed(6)
+    );
   }
 
   public checkPreflight(img: PreflightImageCheck): { ok: boolean; reason?: string; code?: string } {
@@ -74,10 +93,14 @@ export class RequestBudgetGuard {
         reason: `Live execution halted (${this.haltCategory}): ${this.stopReason ?? "unknown"}`,
       };
     }
-    if (this.getCumulativeEstimatedSpendMyr() >= this.maxEstimatedSpendMyr) {
+    const committed = this.getCumulativeCommittedSpendMyr();
+    const projectedNext = Math.max(0, img.projectedMaxRequestCostMyr ?? 0);
+    if (committed + projectedNext > this.maxEstimatedSpendMyr) {
       this.halted = true;
       this.haltCategory = "spend-cap";
-      this.stopReason = `Experimental spend cap reached (RM${this.getCumulativeEstimatedSpendMyr().toFixed(4)} >= RM${this.maxEstimatedSpendMyr.toFixed(2)}).`;
+      this.stopReason =
+        `Pre-dispatch spend cap exceeded: committed RM${committed.toFixed(4)} + projected max next request ` +
+        `RM${projectedNext.toFixed(4)} = RM${(committed + projectedNext).toFixed(4)} > cap RM${this.maxEstimatedSpendMyr.toFixed(2)}.`;
       return { ok: false, code: "spend-cap", reason: this.stopReason };
     }
     if (this.getCumulativeAttempted() >= this.maxRequests) {
@@ -112,7 +135,7 @@ export class RequestBudgetGuard {
    * Reserves one sequential attempt slot BEFORE invoking the provider.
    * Every attempted request—including failures, timeouts, and cancellations—counts against maxRequests.
    */
-  public beginAttempt(): void {
+  public beginAttempt(projectedMaxRequestCostMyr = 0): void {
     if (this.inFlight) {
       throw new Error("Concurrent request attempted while another request is in flight.");
     }
@@ -124,10 +147,12 @@ export class RequestBudgetGuard {
         `Request budget exhausted (${this.getCumulativeAttempted()}/${this.maxRequests}).`
       );
     }
-    if (this.getCumulativeEstimatedSpendMyr() >= this.maxEstimatedSpendMyr) {
+    const committed = this.getCumulativeCommittedSpendMyr();
+    if (committed + Math.max(0, projectedMaxRequestCostMyr) > this.maxEstimatedSpendMyr) {
       this.halted = true;
       this.haltCategory = "spend-cap";
-      this.stopReason = `Experimental spend cap reached (RM${this.getCumulativeEstimatedSpendMyr().toFixed(4)} >= RM${this.maxEstimatedSpendMyr.toFixed(2)}).`;
+      this.stopReason =
+        `Pre-dispatch spend cap exceeded: committed RM${committed.toFixed(4)} + projected RM${projectedMaxRequestCostMyr.toFixed(4)} > RM${this.maxEstimatedSpendMyr.toFixed(2)}.`;
       throw new Error(this.stopReason);
     }
     this.inFlight = true;
@@ -137,7 +162,8 @@ export class RequestBudgetGuard {
   public finishAttempt(
     succeeded: boolean,
     quotaOrBillingError?: string | null,
-    estimatedCostMyr?: number | null
+    actualEstimatedCostMyr?: number | null,
+    potentialChargeableReserveMyr?: number | null
   ): void {
     this.inFlight = false;
     if (succeeded) {
@@ -145,17 +171,27 @@ export class RequestBudgetGuard {
     } else {
       this.sessionFailed += 1;
     }
-    if (estimatedCostMyr !== null && estimatedCostMyr !== undefined && Number.isFinite(estimatedCostMyr)) {
-      this.sessionEstimatedSpendMyr += Math.max(0, estimatedCostMyr);
+    if (
+      actualEstimatedCostMyr !== null &&
+      actualEstimatedCostMyr !== undefined &&
+      Number.isFinite(actualEstimatedCostMyr)
+    ) {
+      this.sessionEstimatedSpendMyr += Math.max(0, actualEstimatedCostMyr);
+    } else if (
+      potentialChargeableReserveMyr !== null &&
+      potentialChargeableReserveMyr !== undefined &&
+      Number.isFinite(potentialChargeableReserveMyr)
+    ) {
+      this.sessionPotentialChargeableReserveMyr += Math.max(0, potentialChargeableReserveMyr);
     }
     if (quotaOrBillingError) {
       this.halted = true;
       this.haltCategory = "quota-or-billing";
       this.stopReason = quotaOrBillingError;
-    } else if (this.getCumulativeEstimatedSpendMyr() >= this.maxEstimatedSpendMyr) {
+    } else if (this.getCumulativeCommittedSpendMyr() >= this.maxEstimatedSpendMyr) {
       this.halted = true;
       this.haltCategory = "spend-cap";
-      this.stopReason = `Experimental spend cap reached (RM${this.getCumulativeEstimatedSpendMyr().toFixed(4)} >= RM${this.maxEstimatedSpendMyr.toFixed(2)}).`;
+      this.stopReason = `Experimental spend cap reached (committed RM${this.getCumulativeCommittedSpendMyr().toFixed(4)} >= RM${this.maxEstimatedSpendMyr.toFixed(2)}).`;
     }
   }
 
@@ -177,7 +213,12 @@ export class RequestBudgetGuard {
 
   public getSummary() {
     const cumulativeAttempted = this.getCumulativeAttempted();
-    const cumulativeSpend = this.getCumulativeEstimatedSpendMyr();
+    const cumulativeMeasured = this.getCumulativeEstimatedSpendMyr();
+    const cumulativeReserve = this.getCumulativePotentialChargeableReserveMyr();
+    const cumulativeCommitted = this.getCumulativeCommittedSpendMyr();
+    const inferenceOps = this.networkLog.filter((o) => o.countedTowardInferenceBudget);
+    const nonInferenceOps = this.networkLog.filter((o) => !o.countedTowardInferenceBudget);
+
     return {
       maxRequests: this.maxRequests,
       priorAttemptedRequests: this.priorAttempted,
@@ -188,13 +229,20 @@ export class RequestBudgetGuard {
       remainingRequests: Math.max(0, this.maxRequests - cumulativeAttempted),
       maxEstimatedSpendMyr: this.maxEstimatedSpendMyr,
       priorEstimatedSpendMyr: Number(this.priorSpendMyr.toFixed(6)),
+      priorPotentialChargeableReserveMyr: Number(this.priorReserveMyr.toFixed(6)),
       sessionEstimatedSpendMyr: Number(this.sessionEstimatedSpendMyr.toFixed(6)),
-      cumulativeEstimatedSpendMyr: cumulativeSpend,
-      remainingEstimatedSpendMyr: Number(Math.max(0, this.maxEstimatedSpendMyr - cumulativeSpend).toFixed(6)),
+      sessionPotentialChargeableReserveMyr: Number(this.sessionPotentialChargeableReserveMyr.toFixed(6)),
+      cumulativeEstimatedSpendMyr: cumulativeMeasured,
+      cumulativePotentialChargeableReserveMyr: cumulativeReserve,
+      cumulativeCommittedSpendMyr: cumulativeCommitted,
+      remainingEstimatedSpendMyr: Number(Math.max(0, this.maxEstimatedSpendMyr - cumulativeCommitted).toFixed(6)),
       stoppedDueToQuotaOrBilling: this.haltCategory === "quota-or-billing",
       stoppedDueToSpendCap: this.haltCategory === "spend-cap",
       stopReason: this.stopReason,
-      networkOperations: [...this.networkLog],
+      inferenceNetworkCallCount: inferenceOps.length,
+      nonInferenceNetworkCallCount: nonInferenceOps.length,
+      inferenceNetworkOperations: inferenceOps,
+      nonInferenceNetworkOperations: nonInferenceOps,
     };
   }
 }

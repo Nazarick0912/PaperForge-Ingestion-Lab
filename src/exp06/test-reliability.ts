@@ -1,18 +1,31 @@
 import fs from "node:fs";
 import path from "node:path";
+import { MediaResolution, ThinkingLevel } from "@google/genai";
 import { RequestBudgetGuard } from "./budget.js";
-import { LocalExtractionCache } from "./cache.js";
-import { checkLiveEligibility, loadExp06Config } from "./config.js";
+import { computeExtractionCacheKey, LocalExtractionCache, sha256Hex } from "./cache.js";
+import {
+  AUTHORIZED_LIVE_SYNTHETIC_CASE_IDS,
+  checkLiveEligibility,
+  getSafeConfigSnapshot,
+  loadExp06Config,
+  sanitizeSecrets,
+  validateAuthorizedSyntheticLiveJobs,
+} from "./config.js";
 import { PersistentUsageLedger } from "./ledger.js";
+import { ExclusiveRunLock } from "./lock.js";
 import { MockExtractionProvider } from "./mock-provider.js";
 import {
   executeExtractionJob,
   type PreparedExtractionJob,
 } from "./orchestrator.js";
+import { MODEL_PRICING_REGISTRY, projectMaxRequestCost } from "./pricing.js";
+import type { VisualExtractionProvider } from "./provider.js";
+import { PROMPT_VERSION, RESPONSE_SCHEMA_VERSION } from "./schema.js";
 
 const OUT_DIR = path.resolve("outputs/exp06");
 const CACHE_TEST_DIR = path.resolve("tmp/exp06-reliability-cache");
 const LEDGER_TEST_PATH = path.resolve("tmp/exp06-reliability-ledger.json");
+const LOCK_TEST_PATH = path.resolve("tmp/exp06-reliability-live.lock");
 const SAMPLE_CROP = path.resolve(
   "outputs/pdfjs/synthetic-eval/crops/synthetic-eval-p03-r01-embedded-image.png"
 );
@@ -477,6 +490,282 @@ async function main(): Promise<void> {
         "Expected explicit missing pricing blocker"
       );
       return `Refused unpriced model cleanly so RM5 spend cap cannot be bypassed`;
+    })
+  );
+
+  // 20. Pre-dispatch projected max spend check (including maxOutputTokens + thinkingLevel reserve)
+  results.push(
+    await runCase("20-pre-dispatch-projected-spend-guard-and-thinking-reserve", async () => {
+      const pricing = MODEL_PRICING_REGISTRY["gemini-4-hydrogen"]!;
+      const lowProj = projectMaxRequestCost({
+        systemInstructionCharCount: 1200,
+        userPromptCharCount: 600,
+        responseSchemaCharCount: 1800,
+        imageWidthPx: 604,
+        imageHeightPx: 468,
+        mediaResolution: MediaResolution.MEDIA_RESOLUTION_HIGH,
+        maxOutputTokens: 2048,
+        thinkingLevel: ThinkingLevel.LOW,
+        pricing,
+        usdToMyrRate: 4.2,
+      });
+      const highProj = projectMaxRequestCost({
+        systemInstructionCharCount: 1200,
+        userPromptCharCount: 600,
+        responseSchemaCharCount: 1800,
+        imageWidthPx: 604,
+        imageHeightPx: 468,
+        mediaResolution: MediaResolution.MEDIA_RESOLUTION_HIGH,
+        maxOutputTokens: 2048,
+        thinkingLevel: ThinkingLevel.HIGH,
+        pricing,
+        usdToMyrRate: 4.2,
+      });
+      assert(lowProj.projectedMaxOutputTokens === 2048, "Projected cost must include maxOutputTokens");
+      assert(
+        highProj.projectedMaxThinkingTokens > lowProj.projectedMaxThinkingTokens &&
+          highProj.projectedMaxCostMyr > lowProj.projectedMaxCostMyr,
+        "Higher ThinkingLevel must increase pre-dispatch projected cost"
+      );
+
+      // Prior spend RM4.95 + ~RM0.15 projected next > RM5.00 cap => MUST block BEFORE dispatching!
+      const provider = new MockExtractionProvider("none");
+      const budget = new RequestBudgetGuard(12, baseConfig.maxImageBytes, baseConfig.maxImagePixels, {
+        priorEstimatedSpendMyr: 4.95,
+        maxEstimatedSpendMyr: 5.0,
+      });
+      const res = await executeExtractionJob(
+        makeSampleJob({ regionId: "predisp-r1" }),
+        provider,
+        baseConfig,
+        budget,
+        null,
+        new Set()
+      );
+      assert(res.outcome === "spend-cap-reached", `Expected pre-dispatch spend-cap-reached, got ${res.outcome}`);
+      assert(provider.callCount === 0, `Expected 0 provider calls when blocked pre-dispatch, got ${provider.callCount}`);
+      assert(res.usage.costStatus === "zero-no-network-call", "Blocked pre-dispatch call must record zero-no-network-call");
+      return `Blocked pre-dispatch before network call (prior RM4.95 + projected RM${lowProj.projectedMaxCostMyr.toFixed(4)} > RM5.00; HIGH thinking=RM${highProj.projectedMaxCostMyr.toFixed(4)})`;
+    })
+  );
+
+  // 21. Failed / timed-out / interrupted requests without usageMetadata recorded as potentially chargeable (never RM0)
+  results.push(
+    await runCase("21-failed-and-timed-out-calls-recorded-as-potentially-chargeable", async () => {
+      if (fs.existsSync(LEDGER_TEST_PATH)) fs.unlinkSync(LEDGER_TEST_PATH);
+      const ledger = new PersistentUsageLedger(LEDGER_TEST_PATH);
+      const budget = new RequestBudgetGuard(6, baseConfig.maxImageBytes, baseConfig.maxImagePixels, {
+        maxEstimatedSpendMyr: 5.0,
+      });
+
+      const timeoutProvider = new MockExtractionProvider("timeout");
+      const rTimeout = await executeExtractionJob(
+        makeSampleJob({ regionId: "chg-r1" }),
+        timeoutProvider,
+        { ...baseConfig, requestTimeoutMs: 30 },
+        budget,
+        null,
+        new Set(),
+        { ledger, runId: "chg-run" }
+      );
+      const netFailProvider = new MockExtractionProvider("network-failure");
+      const rNetFail = await executeExtractionJob(
+        makeSampleJob({ regionId: "chg-r2" }),
+        netFailProvider,
+        baseConfig,
+        budget,
+        null,
+        new Set(),
+        { ledger, runId: "chg-run" }
+      );
+
+      assert(rTimeout.outcome === "timeout" && rNetFail.outcome === "provider-error", "Expected timeout and provider-error");
+      assert(
+        rTimeout.usage.costStatus === "potentially-chargeable-unknown-usage" &&
+          rTimeout.usage.estimatedCostMyr === null &&
+          (rTimeout.usage.potentialChargeableCostMyr ?? 0) > 0,
+        "Timed-out call must be marked potentially-chargeable-unknown-usage with positive reserve (never 0)"
+      );
+      assert(
+        rNetFail.usage.costStatus === "potentially-chargeable-unknown-usage" &&
+          rNetFail.usage.estimatedCostMyr === null &&
+          (rNetFail.usage.potentialChargeableCostMyr ?? 0) > 0,
+        "Network-failure call must be marked potentially-chargeable-unknown-usage with positive reserve (never 0)"
+      );
+
+      const totals = ledger.getTotals();
+      assert(totals.potentiallyChargeableUnknownUsageCount === 2, `Expected 2 unknown-usage entries, got ${totals.potentiallyChargeableUnknownUsageCount}`);
+      assert(totals.totalPotentialChargeableReserveMyr > 0, "Expected positive chargeable reserve in persisted ledger");
+      assert(
+        Math.abs(totals.totalConservativeCommittedSpendMyr - totals.totalPotentialChargeableReserveMyr) < 1e-6,
+        "Committed spend must include chargeable reserve"
+      );
+      assert(
+        budget.getSummary().cumulativeCommittedSpendMyr === totals.totalConservativeCommittedSpendMyr,
+        "Budget committed spend must match ledger reserve"
+      );
+      fs.unlinkSync(LEDGER_TEST_PATH);
+      return `Recorded 2 failed/timed-out unknown-usage calls as potentially chargeable (reserve RM${totals.totalPotentialChargeableReserveMyr.toFixed(4)}, never zero)`;
+    })
+  );
+
+  // 22. Exclusive live-run lock blocks simultaneous runner processes
+  results.push(
+    await runCase("22-exclusive-live-run-lock-blocks-concurrent-process", async () => {
+      if (fs.existsSync(LOCK_TEST_PATH)) fs.unlinkSync(LOCK_TEST_PATH);
+      const lock1 = new ExclusiveRunLock(LOCK_TEST_PATH);
+      const lock2 = new ExclusiveRunLock(LOCK_TEST_PATH);
+      lock1.acquire("live");
+      let blocked = false;
+      try {
+        lock2.acquire("live");
+      } catch (err) {
+        blocked = err instanceof Error && err.message.includes("Exclusive run lock already exists");
+      } finally {
+        lock1.release();
+      }
+      assert(blocked, "Second simultaneous lock acquisition must be rejected");
+      // After release, re-acquisition must succeed
+      lock2.acquire("live");
+      lock2.release();
+      assert(!fs.existsSync(LOCK_TEST_PATH), "Lockfile must be cleaned up on release");
+      return "Exclusive O_CREAT|O_EXCL lock blocked concurrent acquisition and cleaned up cleanly on release";
+    })
+  );
+
+  // 23. Mock cache results can NEVER be reused as live Gemini cache results
+  results.push(
+    await runCase("23-mock-cache-entries-never-reused-for-live-provider", async () => {
+      const cache = new LocalExtractionCache(CACHE_TEST_DIR);
+      cache.clear();
+      const job = makeSampleJob({ regionId: "iso-r1" });
+      const mockProvider = new MockExtractionProvider("none");
+      const b1 = new RequestBudgetGuard(4, baseConfig.maxImageBytes, baseConfig.maxImagePixels);
+      const mockRes = await executeExtractionJob(
+        job,
+        mockProvider,
+        { ...baseConfig, bypassCache: false },
+        b1,
+        cache,
+        new Set()
+      );
+      assert(mockRes.validationPassed, "Mock extraction should cache under deterministic-mock");
+
+      const imageSha256 = sha256Hex(fs.readFileSync(job.imagePath));
+      const contextSha256 = sha256Hex(job.relevantNativeContext ?? "");
+      const common = {
+        imageSha256,
+        contextSha256,
+        modelId: baseConfig.modelId,
+        promptVersion: PROMPT_VERSION,
+        responseSchemaVersion: RESPONSE_SCHEMA_VERSION,
+        modelConfig: {
+          thinkingLevel: baseConfig.thinkingLevel,
+          mediaResolution: baseConfig.mediaResolution,
+          temperature: baseConfig.temperature,
+          maxOutputTokens: baseConfig.maxOutputTokens,
+        },
+      };
+      const mockKey = computeExtractionCacheKey({ ...common, providerName: "deterministic-mock" });
+      const liveKey = computeExtractionCacheKey({ ...common, providerName: "@google/genai" });
+      assert(mockKey !== liveKey, "Mock and live cache keys must differ by providerName");
+      assert(cache.get(mockKey, false, "@google/genai") === null, "Live lookup on mock key must be rejected");
+
+      // Even if a mock JSON entry were manually copied onto the live cacheKey filename, live lookup MUST reject it
+      const mockFile = path.join(CACHE_TEST_DIR, `${mockKey}.json`);
+      const forgedLiveFile = path.join(CACHE_TEST_DIR, `${liveKey}.json`);
+      fs.copyFileSync(mockFile, forgedLiveFile);
+      assert(
+        cache.get(liveKey, false, "@google/genai") === null,
+        "Mock cache payload copied onto live key filename must still be rejected by provider + isLiveVerified checks"
+      );
+      cache.clear();
+      return "Verified dual isolation: distinct provider cache keys + strict provider/isLiveVerified validation reject mock entries for live Gemini";
+    })
+  );
+
+  // 24. API credentials never printed in logs, exceptions, reports, or config snapshots
+  results.push(
+    await runCase("24-api-credential-redaction-in-errors-logs-and-snapshots", async () => {
+      const fakeSecret = "AIzaSyFakeSecretUnitTestKey9876543210XYZ";
+      const cfg = loadExp06Config({
+        mode: "mock",
+        modelId: "gemini-4-hydrogen",
+        env: { GEMINI_API_KEY: fakeSecret },
+      });
+      const snapshotJson = JSON.stringify(getSafeConfigSnapshot(cfg));
+      assert(!snapshotJson.includes(fakeSecret), "getSafeConfigSnapshot must never serialize apiKey");
+
+      const leakyProvider: VisualExtractionProvider = {
+        providerName: "leaky-test-provider",
+        extract: async () => {
+          throw new Error(
+            `HTTP 403 failed for https://generativelanguage.googleapis.com/v1beta/models?key=${fakeSecret} ` +
+              `header x-goog-api-key: ${fakeSecret} raw=${fakeSecret}`
+          );
+        },
+      };
+      const b = new RequestBudgetGuard(4, cfg.maxImageBytes, cfg.maxImagePixels);
+      const res = await executeExtractionJob(makeSampleJob({ regionId: "sec-r1" }), leakyProvider, cfg, b, null, new Set());
+      assert(res.errorMessage !== null && !res.errorMessage.includes(fakeSecret), "Error message must scrub API key");
+      assert(res.errorMessage.includes("[REDACTED_API_KEY]"), "Error message must contain redaction token");
+      const rawSanitized = sanitizeSecrets(`bearer ?key=AIzaSyAnotherFakeKey1234567890abcd`, null);
+      assert(!rawSanitized.includes("AIzaSyAnotherFakeKey"), "Pattern-based scrubber must redact AIza keys even without env key");
+      return "Verified API key absent from safe snapshots and scrubbed across URL query params, headers, and error messages";
+    })
+  );
+
+  // 25. Live experiment strictly allowlists ONLY the 4 authorized synthetic cases
+  results.push(
+    await runCase("25-authorized-synthetic-only-live-allowlist", async () => {
+      const validSha = "d7e9fd82652d30ab256d2b03e37058bba8ffb80f314896b88a6d9ed2b624990f";
+      const validJobs = AUTHORIZED_LIVE_SYNTHETIC_CASE_IDS.flatMap((cid) => [
+        { caseId: cid, documentFilename: "synthetic-eval.pdf", documentSha256: validSha },
+        { caseId: cid, documentFilename: "synthetic-eval.pdf", documentSha256: validSha },
+        { caseId: cid, documentFilename: "synthetic-eval.pdf", documentSha256: validSha },
+      ]);
+      const okCheck = validateAuthorizedSyntheticLiveJobs({
+        sourceDocumentFilename: "synthetic-eval.pdf",
+        sourceDocumentSha256: validSha,
+        expectedSyntheticSha256: validSha,
+        jobs: validJobs,
+      });
+      assert(okCheck.ok, `Expected 4 authorized synthetic cases to pass: ${okCheck.errors.join("; ")}`);
+
+      const badDocCheck = validateAuthorizedSyntheticLiveJobs({
+        sourceDocumentFilename: "Pdf Scanned Exam Testing.pdf",
+        sourceDocumentSha256: validSha,
+        expectedSyntheticSha256: validSha,
+        jobs: [
+          { caseId: "case-1-diagram", documentFilename: "Pdf Scanned Exam Testing.pdf", documentSha256: validSha },
+        ],
+      });
+      assert(!badDocCheck.ok && badDocCheck.errors.some((e) => e.includes("Unauthorized live source document")), "Real PDF must be rejected");
+      return "Verified live allowlist permits only the 4 authorized synthetic-eval.pdf cases and rejects unauthorized PDFs";
+    })
+  );
+
+  // 26. Non-inference network operations (e.g. models.list) reported separately from inference requests
+  results.push(
+    await runCase("26-non-inference-network-ops-reported-separately", async () => {
+      const budget = new RequestBudgetGuard(4, baseConfig.maxImageBytes, baseConfig.maxImagePixels);
+      budget.logNetworkOperation({
+        timestamp: new Date().toISOString(),
+        operation: "models.list(verifyModel)",
+        modelId: baseConfig.modelId,
+        outcome: "found",
+        durationMs: 120,
+        countedTowardInferenceBudget: false,
+      });
+      const provider = new MockExtractionProvider("none");
+      await executeExtractionJob(makeSampleJob({ regionId: "net-r1" }), provider, baseConfig, budget, null, new Set());
+
+      const summary = budget.getSummary();
+      assert(summary.nonInferenceNetworkCallCount === 1, `Expected 1 non-inference op, got ${summary.nonInferenceNetworkCallCount}`);
+      assert(summary.inferenceNetworkCallCount === 1, `Expected 1 inference op, got ${summary.inferenceNetworkCallCount}`);
+      assert(summary.attemptedRequests === 1, "Non-inference op must not consume inference request budget");
+      assert(summary.nonInferenceNetworkOperations[0]?.operation === "models.list(verifyModel)", "Non-inference log entry must be preserved separately");
+      return "Separated models.list (non-inference=1) cleanly from generateContent (inference=1, attemptedRequests=1)";
     })
   );
 

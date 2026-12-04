@@ -70,6 +70,91 @@ export function resolveModelPricing(
   return base ?? null;
 }
 
+export interface ProjectedCostInput {
+  systemInstructionCharCount: number;
+  userPromptCharCount: number;
+  responseSchemaCharCount: number;
+  imageWidthPx: number;
+  imageHeightPx: number;
+  mediaResolution: string;
+  maxOutputTokens: number;
+  thinkingLevel: string;
+  pricing: ModelPricingSpec;
+  usdToMyrRate: number;
+}
+
+export interface ProjectedCostResult {
+  projectedMaxInputTokens: number;
+  projectedMaxOutputTokens: number;
+  projectedMaxThinkingTokens: number;
+  projectedMaxCostUsd: number;
+  projectedMaxCostMyr: number;
+  usdToMyrRate: number;
+  basis: string;
+}
+
+/**
+ * Conservative thinking-token upper reserve by ThinkingLevel so pre-dispatch
+ * cost checks never under-project reasoning expenditure.
+ */
+const CONSERVATIVE_THINKING_RESERVE_BY_LEVEL: Record<string, number> = {
+  MINIMAL: 512,
+  LOW: 2048,
+  MEDIUM: 8192,
+  HIGH: 16384,
+  XHIGH: 32768,
+  THINKING_LEVEL_UNSPECIFIED: 8192,
+};
+
+/**
+ * Computes a conservative pre-dispatch maximum cost estimate (USD & MYR)
+ * BEFORE calling the provider, explicitly accounting for prompt + schema + image
+ * input upper bounds, maxOutputTokens, and thinking-token reserve.
+ */
+export function projectMaxRequestCost(input: ProjectedCostInput): ProjectedCostResult {
+  // Conservative 3 chars/token for text + schema overhead
+  const textTokens = Math.ceil(
+    (input.systemInstructionCharCount + input.userPromptCharCount + input.responseSchemaCharCount) / 3
+  );
+
+  // Conservative upper bound for multimodal image tiling by mediaResolution
+  const tileCount = Math.max(1, Math.ceil(input.imageWidthPx / 768) * Math.ceil(input.imageHeightPx / 768));
+  let imageTokens = 1536;
+  if (input.mediaResolution === "MEDIA_RESOLUTION_HIGH") {
+    imageTokens = Math.max(2048, tileCount * 1120);
+  } else if (input.mediaResolution === "MEDIA_RESOLUTION_MEDIUM") {
+    imageTokens = Math.max(1024, tileCount * 560);
+  } else if (input.mediaResolution === "MEDIA_RESOLUTION_LOW") {
+    imageTokens = Math.max(512, tileCount * 258);
+  } else {
+    imageTokens = Math.max(2048, tileCount * 1120);
+  }
+
+  const projectedMaxInputTokens = textTokens + imageTokens;
+  const projectedMaxOutputTokens = Math.max(0, input.maxOutputTokens);
+  const projectedMaxThinkingTokens =
+    CONSERVATIVE_THINKING_RESERVE_BY_LEVEL[input.thinkingLevel.toUpperCase()] ?? 8192;
+
+  const usd =
+    (projectedMaxInputTokens / 1_000_000) * input.pricing.inputUsdPer1M +
+    ((projectedMaxOutputTokens + projectedMaxThinkingTokens) / 1_000_000) *
+      input.pricing.outputAndThinkingUsdPer1M;
+  const myr = usd * input.usdToMyrRate;
+
+  return {
+    projectedMaxInputTokens,
+    projectedMaxOutputTokens,
+    projectedMaxThinkingTokens,
+    projectedMaxCostUsd: Number(usd.toFixed(6)),
+    projectedMaxCostMyr: Number(myr.toFixed(6)),
+    usdToMyrRate: input.usdToMyrRate,
+    basis:
+      `Conservative pre-dispatch ceiling: maxIn=${projectedMaxInputTokens} tok ($${input.pricing.inputUsdPer1M}/1M) + ` +
+      `maxOut=${projectedMaxOutputTokens} + thinkingReserve(${input.thinkingLevel})=${projectedMaxThinkingTokens} tok ` +
+      `($${input.pricing.outputAndThinkingUsdPer1M}/1M), FX=${input.usdToMyrRate}.`,
+  };
+}
+
 /**
  * Estimates USD and MYR expenditure from actual reported token counts.
  * Returns nulls when token counts are absent (e.g., mock runs or failed calls without usageMetadata).

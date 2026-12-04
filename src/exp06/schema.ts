@@ -94,6 +94,11 @@ export interface ExtractionProvenance {
   nativeTextPreservedSeparately: true;
 }
 
+export type CostAccountingStatus =
+  | "measured-from-usage"
+  | "potentially-chargeable-unknown-usage"
+  | "zero-no-network-call";
+
 export interface ExtractionUsageMetrics {
   durationMs: number;
   imageWidthPx: number;
@@ -105,8 +110,12 @@ export interface ExtractionUsageMetrics {
   outputTokenCount: number | null;
   thinkingTokenCount: number | null;
   totalTokenCount: number | null;
+  projectedMaxCostUsd: number | null;
+  projectedMaxCostMyr: number | null;
   estimatedCostUsd: number | null;
   estimatedCostMyr: number | null;
+  potentialChargeableCostMyr: number | null;
+  costStatus: CostAccountingStatus;
   usdToMyrRate: number;
   finishReason: string | null;
   usageSource: "live-gemini-api" | "deterministic-mock-not-live" | "cache-hit-no-inference";

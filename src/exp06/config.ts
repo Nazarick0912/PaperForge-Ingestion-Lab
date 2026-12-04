@@ -185,3 +185,79 @@ export function getSafeConfigSnapshot(cfg: Exp06RuntimeConfig): Record<string, u
     bypassCache: cfg.bypassCache,
   };
 }
+
+/**
+ * Scrubs any configured API key or Google API key pattern from logs, exception strings,
+ * ledger entries, and output reports.
+ */
+export function sanitizeSecrets(text: string, apiKey?: string | null): string {
+  let out = text;
+  if (apiKey && apiKey.trim().length > 0) {
+    out = out.split(apiKey.trim()).join("[REDACTED_API_KEY]");
+  }
+  out = out.replace(/AIza[0-9A-Za-z_-]{16,}/g, "[REDACTED_API_KEY]");
+  out = out.replace(/([?&]key=)([^&\s"'`]+)/gi, "$1[REDACTED_API_KEY]");
+  out = out.replace(/(x-goog-api-key\s*[:=]\s*)([^\s,"'}\]]+)/gi, "$1[REDACTED_API_KEY]");
+  return out;
+}
+
+export const AUTHORIZED_LIVE_SYNTHETIC_DOCUMENT = "synthetic-eval.pdf";
+export const AUTHORIZED_LIVE_SYNTHETIC_CASE_IDS = [
+  "case-1-diagram",
+  "case-2-flowchart",
+  "case-3-table",
+  "case-4-equation",
+] as const;
+
+const AUTHORIZED_CASE_ID_SET = new Set<string>(AUTHORIZED_LIVE_SYNTHETIC_CASE_IDS);
+
+export interface LiveJobAllowlistItem {
+  caseId: string;
+  documentFilename: string;
+  documentSha256: string;
+}
+
+/**
+ * Enforces that live Gemini execution can ONLY submit the four authorized synthetic cases
+ * from synthetic-eval.pdf (never confidential or real educational fixtures).
+ */
+export function validateAuthorizedSyntheticLiveJobs(params: {
+  sourceDocumentFilename: string;
+  sourceDocumentSha256: string;
+  expectedSyntheticSha256: string;
+  jobs: LiveJobAllowlistItem[];
+}): { ok: boolean; errors: string[] } {
+  const errors: string[] = [];
+  if (params.sourceDocumentFilename !== AUTHORIZED_LIVE_SYNTHETIC_DOCUMENT) {
+    errors.push(
+      `Unauthorized live source document "${params.sourceDocumentFilename}". Only "${AUTHORIZED_LIVE_SYNTHETIC_DOCUMENT}" is permitted.`
+    );
+  }
+  if (params.sourceDocumentSha256 !== params.expectedSyntheticSha256) {
+    errors.push(
+      `Source document SHA-256 mismatch: expected "${params.expectedSyntheticSha256}", got "${params.sourceDocumentSha256}".`
+    );
+  }
+  const seenCases = new Set<string>();
+  for (const j of params.jobs) {
+    if (j.documentFilename !== AUTHORIZED_LIVE_SYNTHETIC_DOCUMENT) {
+      errors.push(`Job "${j.caseId}" references unauthorized document "${j.documentFilename}".`);
+    }
+    if (j.documentSha256 !== params.expectedSyntheticSha256) {
+      errors.push(`Job "${j.caseId}" has unauthorized document SHA-256 "${j.documentSha256}".`);
+    }
+    if (!AUTHORIZED_CASE_ID_SET.has(j.caseId)) {
+      errors.push(`Unauthorized live caseId "${j.caseId}".`);
+    }
+    seenCases.add(j.caseId);
+  }
+  if (seenCases.size !== AUTHORIZED_LIVE_SYNTHETIC_CASE_IDS.length) {
+    errors.push(
+      `Expected exactly ${AUTHORIZED_LIVE_SYNTHETIC_CASE_IDS.length} authorized synthetic cases, found ${seenCases.size}.`
+    );
+  }
+  if (params.jobs.length !== 12) {
+    errors.push(`Expected exactly 12 planned live jobs (4 cases x 3 approaches), found ${params.jobs.length}.`);
+  }
+  return { ok: errors.length === 0, errors };
+}

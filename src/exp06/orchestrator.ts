@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { performance } from "node:perf_hooks";
 import type { NormalizedBBox } from "../schema.js";
@@ -7,9 +8,9 @@ import {
   sha256Hex,
   type LocalExtractionCache,
 } from "./cache.js";
-import type { Exp06RuntimeConfig } from "./config.js";
+import { sanitizeSecrets, type Exp06RuntimeConfig } from "./config.js";
 import type { PersistentUsageLedger } from "./ledger.js";
-import { estimateRequestCost } from "./pricing.js";
+import { estimateRequestCost, projectMaxRequestCost } from "./pricing.js";
 import {
   buildExtractionUserPrompt,
   EXTRACTION_SYSTEM_INSTRUCTION,
@@ -20,6 +21,7 @@ import {
   PROMPT_VERSION,
   RESPONSE_SCHEMA_VERSION,
   validateExtractionResponse,
+  type CostAccountingStatus,
   type ExtractionApproach,
   type ExtractionAttemptResult,
   type ExtractionProvenance,
@@ -71,6 +73,32 @@ export async function executeExtractionJob(
   const contextText = job.approach === "C-crop-plus-context" ? job.relevantNativeContext : null;
   const contextSha256 = sha256Hex(contextText ?? "");
 
+  const userPrompt = buildExtractionUserPrompt({
+    regionId: job.regionId,
+    documentFilename: job.documentFilename,
+    pageNumber: job.pageNumber,
+    normalizedBbox: job.normalizedBbox,
+    approach: job.approach,
+    targetInstruction: job.targetInstruction,
+    relevantNativeContext: contextText,
+  });
+  const responseJsonSchema = buildResponseJsonSchema();
+
+  const projected = config.modelPricing
+    ? projectMaxRequestCost({
+        systemInstructionCharCount: EXTRACTION_SYSTEM_INSTRUCTION.length,
+        userPromptCharCount: userPrompt.length,
+        responseSchemaCharCount: JSON.stringify(responseJsonSchema).length,
+        imageWidthPx: job.imageWidthPx,
+        imageHeightPx: job.imageHeightPx,
+        mediaResolution: config.mediaResolution,
+        maxOutputTokens: config.maxOutputTokens,
+        thinkingLevel: config.thinkingLevel,
+        pricing: config.modelPricing,
+        usdToMyrRate: config.usdToMyrRate,
+      })
+    : null;
+
   const baseProvenance: ExtractionProvenance = {
     documentFilename: job.documentFilename,
     documentSha256: job.documentSha256,
@@ -97,9 +125,10 @@ export async function executeExtractionJob(
     nativeTextAuthoritative: true as const,
   };
 
-  const recordLedger = (res: ExtractionAttemptResult) => {
+  const recordLedger = (res: ExtractionAttemptResult, attemptId?: string) => {
     if (!ledger) return;
     ledger.append({
+      attemptId,
       timestamp: new Date().toISOString(),
       runId,
       mode: config.mode === "live" ? "live" : "mock",
@@ -118,14 +147,18 @@ export async function executeExtractionJob(
       outputTokenCount: res.usage.outputTokenCount,
       thinkingTokenCount: res.usage.thinkingTokenCount,
       totalTokenCount: res.usage.totalTokenCount,
+      projectedMaxCostMyr: res.usage.projectedMaxCostMyr,
       estimatedCostUsd: res.usage.estimatedCostUsd,
       estimatedCostMyr: res.usage.estimatedCostMyr,
+      potentialChargeableCostMyr: res.usage.potentialChargeableCostMyr,
+      costStatus: res.usage.costStatus,
       usdToMyrRate: res.usage.usdToMyrRate,
     });
   };
 
-  // 1. Check local cache first (never counts as a new model inference request or spend)
+  // 1. Check local cache first (strictly isolated by provider + isLiveVerified; zero model inference)
   const cacheKey = computeExtractionCacheKey({
+    providerName: provider.providerName,
     imageSha256,
     contextSha256,
     modelId: config.modelId,
@@ -140,7 +173,7 @@ export async function executeExtractionJob(
   });
 
   if (cache) {
-    const cached = cache.get(cacheKey, config.bypassCache);
+    const cached = cache.get(cacheKey, config.bypassCache, provider.providerName);
     if (cached) {
       const validation = validateExtractionResponse(
         JSON.stringify(cached.payload),
@@ -176,8 +209,12 @@ export async function executeExtractionJob(
             outputTokenCount: null,
             thinkingTokenCount: null,
             totalTokenCount: null,
+            projectedMaxCostUsd: projected?.projectedMaxCostUsd ?? null,
+            projectedMaxCostMyr: projected?.projectedMaxCostMyr ?? null,
             estimatedCostUsd: 0,
             estimatedCostMyr: 0,
+            potentialChargeableCostMyr: 0,
+            costStatus: "zero-no-network-call",
             usdToMyrRate: config.usdToMyrRate,
             finishReason: "CACHE_HIT",
             usageSource: "cache-hit-no-inference",
@@ -193,11 +230,56 @@ export async function executeExtractionJob(
     }
   }
 
-  // 2. Preflight checks (size, dimensions, request budget, RM5 spend cap, halt status)
+  // 2. Live pricing guard: refuse dispatching live calls if conservative pre-dispatch projection is unavailable
+  if (config.mode === "live" && !projected) {
+    return {
+      caseId: job.caseId,
+      regionId: job.regionId,
+      approach: job.approach,
+      outcome: "preflight-rejected",
+      validationPassed: false,
+      validationErrors: [],
+      warnings: [],
+      errorMessage: `Missing verified pricing for "${config.modelId}"; refusing live dispatch without pre-dispatch RM5 projection.`,
+      provenance: baseProvenance,
+      usage: {
+        durationMs: Number((performance.now() - startMs).toFixed(2)),
+        imageWidthPx: job.imageWidthPx,
+        imageHeightPx: job.imageHeightPx,
+        imageEncodedBytes: imageBuf.length,
+        imageCount: 1,
+        inputTokenCount: null,
+        cachedInputTokenCount: null,
+        outputTokenCount: null,
+        thinkingTokenCount: null,
+        totalTokenCount: null,
+        projectedMaxCostUsd: null,
+        projectedMaxCostMyr: null,
+        estimatedCostUsd: 0,
+        estimatedCostMyr: 0,
+        potentialChargeableCostMyr: 0,
+        costStatus: "zero-no-network-call",
+        usdToMyrRate: config.usdToMyrRate,
+        finishReason: null,
+        usageSource:
+          provider.providerName === "@google/genai"
+            ? "live-gemini-api"
+            : "deterministic-mock-not-live",
+        countedTowardRequestBudget: false,
+      },
+      extractedPayload: null,
+      rawModelTextPreview: null,
+      preservedNativeTextRef,
+    };
+  }
+
+  // 3. Preflight checks (size, dimensions, request budget, PRE-DISPATCH projected RM5 spend cap, halt status)
+  const projectedMaxCostMyr = projected?.projectedMaxCostMyr ?? 0;
   const preflight = budget.checkPreflight({
     byteLength: imageBuf.length,
     widthPx: job.imageWidthPx,
     heightPx: job.imageHeightPx,
+    projectedMaxRequestCostMyr: projectedMaxCostMyr,
   });
 
   if (!preflight.ok) {
@@ -217,7 +299,7 @@ export async function executeExtractionJob(
       validationPassed: false,
       validationErrors: [],
       warnings: [],
-      errorMessage: preflight.reason ?? "Preflight check failed",
+      errorMessage: sanitizeSecrets(preflight.reason ?? "Preflight check failed", config.apiKey),
       provenance: baseProvenance,
       usage: {
         durationMs: Number((performance.now() - startMs).toFixed(2)),
@@ -230,8 +312,12 @@ export async function executeExtractionJob(
         outputTokenCount: null,
         thinkingTokenCount: null,
         totalTokenCount: null,
-        estimatedCostUsd: null,
-        estimatedCostMyr: null,
+        projectedMaxCostUsd: projected?.projectedMaxCostUsd ?? null,
+        projectedMaxCostMyr: projected?.projectedMaxCostMyr ?? null,
+        estimatedCostUsd: 0,
+        estimatedCostMyr: 0,
+        potentialChargeableCostMyr: 0,
+        costStatus: "zero-no-network-call",
         usdToMyrRate: config.usdToMyrRate,
         finishReason: null,
         usageSource:
@@ -246,8 +332,38 @@ export async function executeExtractionJob(
     };
   }
 
-  // 3. Reserve 1 sequential attempt slot + wire explicit deadline & external cancellation
-  budget.beginAttempt();
+  // 4. Reserve 1 sequential attempt slot + persist crash-safe in-flight ledger entry BEFORE network dispatch
+  budget.beginAttempt(projectedMaxCostMyr);
+  const attemptId = `${runId}:${job.caseId}:${job.approach}:${crypto.randomUUID()}`;
+  if (ledger) {
+    ledger.append({
+      attemptId,
+      timestamp: new Date().toISOString(),
+      runId,
+      mode: config.mode === "live" ? "live" : "mock",
+      caseId: job.caseId,
+      regionId: job.regionId,
+      approach: job.approach,
+      modelId: config.modelId,
+      returnedModelVersion: null,
+      outcome: "interrupted-in-flight",
+      validationPassed: false,
+      cacheHit: false,
+      countedTowardBudget: true,
+      durationMs: 0,
+      inputTokenCount: null,
+      cachedInputTokenCount: null,
+      outputTokenCount: null,
+      thinkingTokenCount: null,
+      totalTokenCount: null,
+      projectedMaxCostMyr: projected?.projectedMaxCostMyr ?? null,
+      estimatedCostUsd: null,
+      estimatedCostMyr: null,
+      potentialChargeableCostMyr: projected?.projectedMaxCostMyr ?? null,
+      costStatus: "potentially-chargeable-unknown-usage",
+      usdToMyrRate: config.usdToMyrRate,
+    });
+  }
 
   const controller = new AbortController();
   let timedOut = false;
@@ -268,16 +384,6 @@ export async function executeExtractionJob(
   }
 
   try {
-    const userPrompt = buildExtractionUserPrompt({
-      regionId: job.regionId,
-      documentFilename: job.documentFilename,
-      pageNumber: job.pageNumber,
-      normalizedBbox: job.normalizedBbox,
-      approach: job.approach,
-      targetInstruction: job.targetInstruction,
-      relevantNativeContext: contextText,
-    });
-
     const rawResp = await provider.extract({
       caseId: job.caseId,
       regionId: job.regionId,
@@ -287,7 +393,7 @@ export async function executeExtractionJob(
       userPrompt,
       imageBase64: imageBuf.toString("base64"),
       imageMimeType: "image/png",
-      responseJsonSchema: buildResponseJsonSchema(),
+      responseJsonSchema,
       thinkingLevel: config.thinkingLevel,
       mediaResolution: config.mediaResolution,
       temperature: config.temperature,
@@ -313,9 +419,27 @@ export async function executeExtractionJob(
           pricing: config.modelPricing,
           usdToMyrRate: config.usdToMyrRate,
         })
-      : { estimatedCostUsd: null, estimatedCostMyr: null, usdToMyrRate: config.usdToMyrRate, basis: "No pricing spec" };
+      : {
+          estimatedCostUsd: null,
+          estimatedCostMyr: null,
+          usdToMyrRate: config.usdToMyrRate,
+          basis: "No pricing spec",
+        };
 
-    budget.finishAttempt(validation.ok, null, cost.estimatedCostMyr);
+    const hasMeasuredUsage = cost.estimatedCostMyr !== null;
+    const costStatus: CostAccountingStatus = hasMeasuredUsage
+      ? "measured-from-usage"
+      : "potentially-chargeable-unknown-usage";
+    const potentialChargeableCostMyr = hasMeasuredUsage
+      ? null
+      : (projected?.projectedMaxCostMyr ?? null);
+
+    budget.finishAttempt(
+      validation.ok,
+      null,
+      cost.estimatedCostMyr,
+      potentialChargeableCostMyr
+    );
     budget.logNetworkOperation({
       timestamp: new Date().toISOString(),
       operation: `generateContent(${job.caseId}:${job.approach})`,
@@ -323,7 +447,9 @@ export async function executeExtractionJob(
       outcome: validation.ok ? "success" : "validation-failed",
       durationMs,
       countedTowardInferenceBudget: true,
+      projectedMaxCostMyr: projected?.projectedMaxCostMyr ?? null,
       estimatedCostMyr: cost.estimatedCostMyr,
+      potentialChargeableCostMyr,
     });
 
     if (validation.ok && validation.payload) {
@@ -333,6 +459,7 @@ export async function executeExtractionJob(
           cacheKey,
           cachedAt: new Date().toISOString(),
           keyInputs: {
+            providerName: provider.providerName,
             imageSha256,
             contextSha256,
             modelId: config.modelId,
@@ -346,11 +473,18 @@ export async function executeExtractionJob(
             },
           },
           provider: rawResp.providerName,
+          isLiveVerified: config.mode === "live" && rawResp.providerName === "@google/genai",
           returnedModelVersion: rawResp.returnedModelVersion,
           payload: validation.payload,
         });
       }
     }
+
+    const extraWarnings = hasMeasuredUsage
+      ? []
+      : [
+          "Provider response omitted usageMetadata; recorded as potentially chargeable using conservative pre-dispatch ceiling (never zero).",
+        ];
 
     const result: ExtractionAttemptResult = {
       caseId: job.caseId,
@@ -358,9 +492,13 @@ export async function executeExtractionJob(
       approach: job.approach,
       outcome: validation.ok ? "success" : "validation-failed",
       validationPassed: validation.ok,
-      validationErrors: validation.errors,
-      warnings: [...rawResp.warnings, ...validation.warnings],
-      errorMessage: validation.ok ? null : validation.errors.join("; "),
+      validationErrors: validation.errors.map((e) => sanitizeSecrets(e, config.apiKey)),
+      warnings: [...rawResp.warnings, ...validation.warnings, ...extraWarnings].map((w) =>
+        sanitizeSecrets(w, config.apiKey)
+      ),
+      errorMessage: validation.ok
+        ? null
+        : sanitizeSecrets(validation.errors.join("; "), config.apiKey),
       provenance: {
         ...baseProvenance,
         returnedModelVersion: rawResp.returnedModelVersion,
@@ -376,28 +514,39 @@ export async function executeExtractionJob(
         outputTokenCount: rawResp.outputTokenCount,
         thinkingTokenCount: rawResp.thinkingTokenCount,
         totalTokenCount: rawResp.totalTokenCount,
+        projectedMaxCostUsd: projected?.projectedMaxCostUsd ?? null,
+        projectedMaxCostMyr: projected?.projectedMaxCostMyr ?? null,
         estimatedCostUsd: cost.estimatedCostUsd,
         estimatedCostMyr: cost.estimatedCostMyr,
+        potentialChargeableCostMyr,
+        costStatus,
         usdToMyrRate: config.usdToMyrRate,
         finishReason: rawResp.finishReason,
         usageSource: rawResp.usageSource,
         countedTowardRequestBudget: true,
       },
       extractedPayload: validation.payload,
-      rawModelTextPreview: validation.ok ? null : (rawResp.rawText?.slice(0, 400) ?? null),
+      rawModelTextPreview: validation.ok
+        ? null
+        : rawResp.rawText
+          ? sanitizeSecrets(rawResp.rawText.slice(0, 400), config.apiKey)
+          : null,
       preservedNativeTextRef,
     };
 
-    recordLedger(result);
+    recordLedger(result, attemptId);
     return result;
   } catch (err) {
     const durationMs = Number((performance.now() - startMs).toFixed(2));
-    const quotaErr = isQuotaOrBillingError(err);
+    const rawQuotaErr = isQuotaOrBillingError(err);
+    const quotaErr = rawQuotaErr ? sanitizeSecrets(rawQuotaErr, config.apiKey) : null;
     const isAbort =
       (err instanceof Error && err.name === "AbortError") ||
       controller.signal.aborted;
 
-    budget.finishAttempt(false, quotaErr, null);
+    const potentialChargeableCostMyr = projected?.projectedMaxCostMyr ?? null;
+    budget.finishAttempt(false, quotaErr, null, potentialChargeableCostMyr);
+
     const outcome = quotaErr
       ? "quota-stopped"
       : isAbort
@@ -406,7 +555,10 @@ export async function executeExtractionJob(
           : "cancelled"
         : "provider-error";
 
-    const errMsg = err instanceof Error ? err.message : String(err);
+    const errMsg = sanitizeSecrets(
+      err instanceof Error ? err.message : String(err),
+      config.apiKey
+    );
     budget.logNetworkOperation({
       timestamp: new Date().toISOString(),
       operation: `generateContent(${job.caseId}:${job.approach})`,
@@ -414,7 +566,9 @@ export async function executeExtractionJob(
       outcome,
       durationMs,
       countedTowardInferenceBudget: true,
+      projectedMaxCostMyr: projected?.projectedMaxCostMyr ?? null,
       estimatedCostMyr: null,
+      potentialChargeableCostMyr,
     });
 
     const errRes: ExtractionAttemptResult = {
@@ -424,7 +578,9 @@ export async function executeExtractionJob(
       outcome,
       validationPassed: false,
       validationErrors: [],
-      warnings: [],
+      warnings: [
+        "Request failed, timed out, or was interrupted without usageMetadata; recorded as potentially chargeable (conservative reserve applied, never silently zero).",
+      ],
       errorMessage: errMsg,
       provenance: baseProvenance,
       usage: {
@@ -438,8 +594,12 @@ export async function executeExtractionJob(
         outputTokenCount: null,
         thinkingTokenCount: null,
         totalTokenCount: null,
+        projectedMaxCostUsd: projected?.projectedMaxCostUsd ?? null,
+        projectedMaxCostMyr: projected?.projectedMaxCostMyr ?? null,
         estimatedCostUsd: null,
         estimatedCostMyr: null,
+        potentialChargeableCostMyr,
+        costStatus: "potentially-chargeable-unknown-usage",
         usdToMyrRate: config.usdToMyrRate,
         finishReason: null,
         usageSource:
@@ -452,7 +612,7 @@ export async function executeExtractionJob(
       rawModelTextPreview: null,
       preservedNativeTextRef,
     };
-    recordLedger(errRes);
+    recordLedger(errRes, attemptId);
     return errRes;
   } finally {
     clearTimeout(timer);

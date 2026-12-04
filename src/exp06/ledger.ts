@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { ExtractionApproach } from "./schema.js";
+import type { CostAccountingStatus, ExtractionApproach } from "./schema.js";
 
 export interface UsageLedgerEntry {
+  attemptId?: string;
   timestamp: string;
   runId: string;
   mode: "mock" | "live";
@@ -21,8 +22,11 @@ export interface UsageLedgerEntry {
   outputTokenCount: number | null;
   thinkingTokenCount: number | null;
   totalTokenCount: number | null;
+  projectedMaxCostMyr: number | null;
   estimatedCostUsd: number | null;
   estimatedCostMyr: number | null;
+  potentialChargeableCostMyr: number | null;
+  costStatus: CostAccountingStatus;
   usdToMyrRate: number;
 }
 
@@ -30,6 +34,7 @@ export interface UsageLedgerTotals {
   budgetedRequestsAttempted: number;
   budgetedRequestsSucceeded: number;
   budgetedRequestsFailed: number;
+  potentiallyChargeableUnknownUsageCount: number;
   cacheHits: number;
   totalInputTokens: number;
   totalCachedInputTokens: number;
@@ -38,6 +43,8 @@ export interface UsageLedgerTotals {
   totalTokens: number;
   totalEstimatedCostUsd: number;
   totalEstimatedCostMyr: number;
+  totalPotentialChargeableReserveMyr: number;
+  totalConservativeCommittedSpendMyr: number;
 }
 
 export interface PersistedUsageLedgerFile {
@@ -53,6 +60,7 @@ function emptyTotals(): UsageLedgerTotals {
     budgetedRequestsAttempted: 0,
     budgetedRequestsSucceeded: 0,
     budgetedRequestsFailed: 0,
+    potentiallyChargeableUnknownUsageCount: 0,
     cacheHits: 0,
     totalInputTokens: 0,
     totalCachedInputTokens: 0,
@@ -61,6 +69,8 @@ function emptyTotals(): UsageLedgerTotals {
     totalTokens: 0,
     totalEstimatedCostUsd: 0,
     totalEstimatedCostMyr: 0,
+    totalPotentialChargeableReserveMyr: 0,
+    totalConservativeCommittedSpendMyr: 0,
   };
 }
 
@@ -84,17 +94,34 @@ function recomputeTotals(entries: UsageLedgerEntry[]): UsageLedgerTotals {
     t.totalOutputTokens += e.outputTokenCount ?? 0;
     t.totalThinkingTokens += e.thinkingTokenCount ?? 0;
     t.totalTokens += e.totalTokenCount ?? 0;
-    t.totalEstimatedCostUsd += e.estimatedCostUsd ?? 0;
-    t.totalEstimatedCostMyr += e.estimatedCostMyr ?? 0;
+
+    if (
+      e.costStatus === "measured-from-usage" ||
+      (e.costStatus === undefined && e.estimatedCostMyr !== null && e.estimatedCostMyr !== undefined)
+    ) {
+      t.totalEstimatedCostUsd += e.estimatedCostUsd ?? 0;
+      t.totalEstimatedCostMyr += e.estimatedCostMyr ?? 0;
+    } else if (
+      e.costStatus === "potentially-chargeable-unknown-usage" ||
+      (e.costStatus === undefined && e.countedTowardBudget && e.estimatedCostMyr === null)
+    ) {
+      t.potentiallyChargeableUnknownUsageCount += 1;
+      t.totalPotentialChargeableReserveMyr += e.potentialChargeableCostMyr ?? e.projectedMaxCostMyr ?? 0;
+    }
   }
   t.totalEstimatedCostUsd = Number(t.totalEstimatedCostUsd.toFixed(6));
   t.totalEstimatedCostMyr = Number(t.totalEstimatedCostMyr.toFixed(6));
+  t.totalPotentialChargeableReserveMyr = Number(t.totalPotentialChargeableReserveMyr.toFixed(6));
+  t.totalConservativeCommittedSpendMyr = Number(
+    (t.totalEstimatedCostMyr + t.totalPotentialChargeableReserveMyr).toFixed(6)
+  );
   return t;
 }
 
 /**
  * Persistent local JSON usage ledger tracking cumulative budgeted requests,
- * token usage, and estimated USD/MYR spend across EXP-06 invocations.
+ * measured token spend, AND conservative chargeable reserves for failed/interrupted
+ * calls without usage metadata across EXP-06 invocations.
  */
 export class PersistentUsageLedger {
   private data: PersistedUsageLedgerFile;
@@ -131,6 +158,14 @@ export class PersistentUsageLedger {
   }
 
   public append(entry: UsageLedgerEntry): UsageLedgerTotals {
+    if (entry.attemptId) {
+      const idx = this.data.entries.findIndex((e) => e.attemptId === entry.attemptId);
+      if (idx >= 0) {
+        this.data.entries[idx] = entry;
+        this.persist();
+        return this.getTotals();
+      }
+    }
     this.data.entries.push(entry);
     this.persist();
     return this.getTotals();

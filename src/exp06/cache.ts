@@ -7,6 +7,7 @@ import {
 } from "./schema.js";
 
 export interface CacheKeyInputs {
+  providerName: string;
   imageSha256: string;
   contextSha256: string;
   modelId: string;
@@ -25,6 +26,7 @@ export interface CachedExtractionEntry {
   cachedAt: string;
   keyInputs: CacheKeyInputs;
   provider: string;
+  isLiveVerified: boolean;
   returnedModelVersion: string | null;
   payload: VisualExtractionPayload;
 }
@@ -35,6 +37,7 @@ export function sha256Hex(input: Buffer | string): string {
 
 export function computeExtractionCacheKey(inputs: CacheKeyInputs): string {
   const canonical = JSON.stringify({
+    providerName: inputs.providerName,
     imageSha256: inputs.imageSha256,
     contextSha256: inputs.contextSha256,
     modelId: inputs.modelId,
@@ -52,7 +55,9 @@ export function computeExtractionCacheKey(inputs: CacheKeyInputs): string {
 
 /**
  * Minimal local file-backed cache for EXP-06 reuse investigation.
- * Only stores schema-validated successful results; supports explicit bypass.
+ * - Only stores schema-validated successful results.
+ * - Strictly isolates mock entries from live Gemini entries (provider + isLiveVerified checks).
+ * - Supports explicit bypass.
  */
 export class LocalExtractionCache {
   constructor(private readonly cacheDir: string) {
@@ -63,12 +68,25 @@ export class LocalExtractionCache {
     return path.join(this.cacheDir, `${cacheKey}.json`);
   }
 
-  public get(cacheKey: string, bypassCache: boolean): CachedExtractionEntry | null {
+  public get(
+    cacheKey: string,
+    bypassCache: boolean,
+    expectedProvider: string
+  ): CachedExtractionEntry | null {
     if (bypassCache) return null;
     const fp = this.filePath(cacheKey);
     if (!fs.existsSync(fp)) return null;
     try {
       const parsed = JSON.parse(fs.readFileSync(fp, "utf8")) as CachedExtractionEntry;
+      // Strict provider & live-vs-mock isolation: mock results can NEVER serve a live Gemini run
+      if (parsed.provider !== expectedProvider) {
+        return null;
+      }
+      if (expectedProvider === "@google/genai") {
+        if (parsed.isLiveVerified !== true || parsed.provider.toLowerCase().includes("mock")) {
+          return null;
+        }
+      }
       const valid = VisualExtractionPayloadSchema.safeParse(parsed.payload);
       if (!valid.success) {
         return null;

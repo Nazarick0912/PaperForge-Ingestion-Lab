@@ -12,15 +12,19 @@ import {
   checkLiveEligibility,
   getSafeConfigSnapshot,
   loadExp06Config,
+  sanitizeSecrets,
+  validateAuthorizedSyntheticLiveJobs,
   type RunMode,
 } from "./config.js";
 import { GeminiExtractionProvider } from "./gemini-provider.js";
 import { PersistentUsageLedger } from "./ledger.js";
+import { ExclusiveRunLock } from "./lock.js";
 import { MockExtractionProvider } from "./mock-provider.js";
 import {
   executeExtractionJob,
   type PreparedExtractionJob,
 } from "./orchestrator.js";
+import { projectMaxRequestCost } from "./pricing.js";
 import {
   buildExtractionUserPrompt,
   EXTRACTION_SYSTEM_INSTRUCTION,
@@ -39,6 +43,7 @@ const PDFJS_SYNTHETIC_JSON = path.join(PDFJS_SYNTHETIC_DIR, "extraction.json");
 const REFERENCE_PATH = path.resolve("fixtures/exp06-reference-expectations.json");
 const EXP06_OUT_DIR = path.resolve("outputs/exp06");
 const EXP06_INPUTS_DIR = path.join(EXP06_OUT_DIR, "inputs");
+const LIVE_LOCK_PATH = path.join(EXP06_OUT_DIR, "live-run.lock");
 
 interface ReferenceCase {
   caseId: string;
@@ -239,8 +244,14 @@ async function main(): Promise<void> {
   ) as DocumentExtractionResult;
   const refSuite = JSON.parse(fs.readFileSync(REFERENCE_PATH, "utf8")) as ReferenceSuite;
 
+  const responseJsonSchema = buildResponseJsonSchema();
+  const responseSchemaCharCount = JSON.stringify(responseJsonSchema).length;
+  const manifestProviderName = config.mode === "mock" ? "deterministic-mock" : "@google/genai";
+
   const jobs: PreparedExtractionJob[] = [];
   const manifestItems: Array<Record<string, unknown>> = [];
+  let totalProjectedMaxCostUsd = 0;
+  let totalProjectedMaxCostMyr = 0;
 
   for (const rc of refSuite.cases) {
     const page = syntheticDoc.pages.find((p) => p.pageNumber === rc.pageNumber);
@@ -311,7 +322,28 @@ async function main(): Promise<void> {
         relevantNativeContext: job.relevantNativeContext,
       });
 
+      const projected = config.modelPricing
+        ? projectMaxRequestCost({
+            systemInstructionCharCount: EXTRACTION_SYSTEM_INSTRUCTION.length,
+            userPromptCharCount: userPrompt.length,
+            responseSchemaCharCount,
+            imageWidthPx,
+            imageHeightPx,
+            mediaResolution: config.mediaResolution,
+            maxOutputTokens: config.maxOutputTokens,
+            thinkingLevel: config.thinkingLevel,
+            pricing: config.modelPricing,
+            usdToMyrRate: config.usdToMyrRate,
+          })
+        : null;
+
+      if (projected) {
+        totalProjectedMaxCostUsd += projected.projectedMaxCostUsd;
+        totalProjectedMaxCostMyr += projected.projectedMaxCostMyr;
+      }
+
       const cacheKey = computeExtractionCacheKey({
+        providerName: manifestProviderName,
         imageSha256,
         contextSha256,
         modelId: config.modelId,
@@ -341,12 +373,25 @@ async function main(): Promise<void> {
         contextSha256,
         cacheKey,
         promptCharCount: userPrompt.length,
+        projectedMaxInputTokens: projected?.projectedMaxInputTokens ?? null,
+        projectedMaxOutputTokens: projected?.projectedMaxOutputTokens ?? null,
+        projectedMaxThinkingTokens: projected?.projectedMaxThinkingTokens ?? null,
+        projectedMaxCostUsd: projected?.projectedMaxCostUsd ?? null,
+        projectedMaxCostMyr: projected?.projectedMaxCostMyr ?? null,
         userPromptPreview: userPrompt,
       });
     }
   }
 
-  // Always emit the dry-run request manifest (zero external network calls)
+  // Validate authorized synthetic-only allowlist unconditionally (critical before any live dispatch)
+  const allowlistCheck = validateAuthorizedSyntheticLiveJobs({
+    sourceDocumentFilename: syntheticDoc.filename,
+    sourceDocumentSha256: syntheticDoc.fileHashSha256,
+    expectedSyntheticSha256: refSuite.sourceDocumentSha256,
+    jobs,
+  });
+
+  // Always emit the dry-run request manifest (zero external network calls; never contains credentials)
   const dryRunManifest = {
     schemaVersion: "exp06-dry-run-manifest-v1",
     generatedAt: new Date().toISOString(),
@@ -354,12 +399,15 @@ async function main(): Promise<void> {
     responseSchemaVersion: RESPONSE_SCHEMA_VERSION,
     sourceDocument: syntheticDoc.filename,
     sourceDocumentSha256: syntheticDoc.fileHashSha256,
+    authorizedSyntheticSuiteVerified: allowlistCheck.ok,
     totalPlannedRequests: manifestItems.length,
     maxLiveRequestBudget: config.maxLiveRequests,
     maxEstimatedSpendMyr: config.maxEstimatedSpendMyr,
+    totalProjectedMaxCostUsd: config.modelPricing ? Number(totalProjectedMaxCostUsd.toFixed(6)) : null,
+    totalProjectedMaxCostMyr: config.modelPricing ? Number(totalProjectedMaxCostMyr.toFixed(6)) : null,
     config: getSafeConfigSnapshot(config),
     systemInstruction: EXTRACTION_SYSTEM_INSTRUCTION,
-    responseJsonSchema: buildResponseJsonSchema(),
+    responseJsonSchema,
     requests: manifestItems,
   };
   const manifestPath = path.join(EXP06_OUT_DIR, "dry-run-manifest.json");
@@ -371,18 +419,27 @@ async function main(): Promise<void> {
     const liveLedger = new PersistentUsageLedger(config.usageLedgerPath);
     const priorTotals = liveLedger.getTotals();
     console.log("\n=== EXP-06 Dry-Run Summary ===");
-    console.log(`Planned requests: ${manifestItems.length} (4 synthetic cases x 3 approaches)`);
+    console.log(`Planned requests: ${manifestItems.length} (4 authorized synthetic cases x 3 approaches)`);
+    console.log(`Authorized synthetic-only allowlist verified: ${allowlistCheck.ok}`);
     console.log(`Configured model: ${config.modelId}`);
     if (config.modelPricing) {
       console.log(
         `Verified pricing (${config.modelPricing.verifiedDate}): $${config.modelPricing.inputUsdPer1M}/1M input, ` +
           `$${config.modelPricing.outputAndThinkingUsdPer1M}/1M output+thinking (FX=${config.usdToMyrRate} MYR/USD)`
       );
+      console.log(
+        `Conservative projected max cost across all ${manifestItems.length} requests ` +
+          `(incl. maxOutputTokens=${config.maxOutputTokens} + thinkingLevel=${config.thinkingLevel}): ` +
+          `$${totalProjectedMaxCostUsd.toFixed(4)} USD / RM${totalProjectedMaxCostMyr.toFixed(4)} ` +
+          `(cap RM${config.maxEstimatedSpendMyr.toFixed(2)})`
+      );
     }
     console.log(
       `Persistent live ledger (${config.usageLedgerPath}): ` +
         `${priorTotals.budgetedRequestsAttempted}/${config.maxLiveRequests} requests used, ` +
-        `RM${priorTotals.totalEstimatedCostMyr.toFixed(4)} / RM${config.maxEstimatedSpendMyr.toFixed(2)} estimated spend`
+        `measured RM${priorTotals.totalEstimatedCostMyr.toFixed(4)} + ` +
+        `chargeable-unknown reserve RM${priorTotals.totalPotentialChargeableReserveMyr.toFixed(4)} = ` +
+        `committed RM${priorTotals.totalConservativeCommittedSpendMyr.toFixed(4)} / RM${config.maxEstimatedSpendMyr.toFixed(2)}`
     );
     console.log(`Live mode currently eligible if --mode live passed: ${elig.eligible}`);
     if (!elig.eligible) {
@@ -392,183 +449,256 @@ async function main(): Promise<void> {
     return;
   }
 
-  // Initialize persistent usage ledger (live uses persistent usage-ledger.json; mock uses isolated ledger!)
-  const ledgerPath =
-    config.mode === "live"
-      ? config.usageLedgerPath
-      : path.join(EXP06_OUT_DIR, "usage-ledger-mock.json");
-  const ledger = new PersistentUsageLedger(ledgerPath);
-  if (config.mode === "mock") {
-    ledger.reset();
-  }
-  const priorTotals = ledger.getTotals();
-  const runId = `${config.mode}-${new Date().toISOString()}`;
-
-  // Prepare provider (mock or strictly gated live)
-  let provider: VisualExtractionProvider;
-  const budget = new RequestBudgetGuard(
-    config.maxLiveRequests,
-    config.maxImageBytes,
-    config.maxImagePixels,
-    {
-      priorAttemptedRequests: priorTotals.budgetedRequestsAttempted,
-      priorEstimatedSpendMyr: priorTotals.totalEstimatedCostMyr,
-      maxEstimatedSpendMyr: config.maxEstimatedSpendMyr,
-    }
-  );
-  let modelVerification: unknown = null;
-
+  // Strict pre-lock live eligibility & synthetic-only corpus gate
   if (config.mode === "live") {
     const elig = checkLiveEligibility(config);
     if (!elig.eligible) {
       console.error("\n[BLOCKED] Live Gemini execution refused due to missing authorization/config:");
       for (const b of elig.blockers) console.error(`  - ${b}`);
-      process.exit(2);
+      process.exitCode = 2;
+      return;
     }
-    if (priorTotals.budgetedRequestsAttempted >= config.maxLiveRequests) {
-      console.error(
-        `\n[BLOCKED] Persistent live ledger already reached request cap (${priorTotals.budgetedRequestsAttempted}/${config.maxLiveRequests}).`
-      );
-      process.exit(2);
+    if (!allowlistCheck.ok) {
+      console.error("\n[BLOCKED] Live Gemini execution refused due to synthetic-only allowlist violation:");
+      for (const e of allowlistCheck.errors) console.error(`  - ${e}`);
+      process.exitCode = 2;
+      return;
     }
-    if (priorTotals.totalEstimatedCostMyr >= config.maxEstimatedSpendMyr) {
-      console.error(
-        `\n[BLOCKED] Persistent live ledger already reached RM${config.maxEstimatedSpendMyr.toFixed(2)} experimental spend cap (RM${priorTotals.totalEstimatedCostMyr.toFixed(4)}).`
-      );
-      process.exit(2);
+  }
+
+  // Acquire exclusive OS lockfile BEFORE reading live ledger so concurrent processes cannot bypass limits
+  let liveLock: ExclusiveRunLock | null = null;
+  if (config.mode === "live") {
+    liveLock = new ExclusiveRunLock(LIVE_LOCK_PATH);
+    try {
+      const meta = liveLock.acquire("live");
+      console.log(`Acquired exclusive live-run lock at ${LIVE_LOCK_PATH} (pid=${meta.pid})`);
+    } catch (err) {
+      console.error(`\n[BLOCKED] ${sanitizeSecrets(err instanceof Error ? err.message : String(err), config.apiKey)}`);
+      process.exitCode = 2;
+      return;
     }
-    const gemini = new GeminiExtractionProvider(config.apiKey!);
-    if (config.verifyModelList && gemini.verifyModel) {
-      const t0 = performance.now();
-      const info = await gemini.verifyModel(config.modelId);
-      modelVerification = info;
-      budget.logNetworkOperation({
-        timestamp: new Date().toISOString(),
-        operation: "models.list(verifyModel)",
-        modelId: config.modelId,
-        outcome: info.found ? "found" : "not-found",
-        durationMs: Number((performance.now() - t0).toFixed(2)),
-        countedTowardInferenceBudget: false,
-      });
-      if (!info.found) {
+  }
+
+  try {
+    // Initialize persistent usage ledger (live uses persistent usage-ledger.json; mock uses isolated ledger)
+    const ledgerPath =
+      config.mode === "live"
+        ? config.usageLedgerPath
+        : path.join(EXP06_OUT_DIR, "usage-ledger-mock.json");
+    const ledger = new PersistentUsageLedger(ledgerPath);
+    if (config.mode === "mock") {
+      ledger.reset();
+    }
+    const priorTotals = ledger.getTotals();
+    const runId = `${config.mode}-${new Date().toISOString()}`;
+
+    const budget = new RequestBudgetGuard(
+      config.maxLiveRequests,
+      config.maxImageBytes,
+      config.maxImagePixels,
+      {
+        priorAttemptedRequests: priorTotals.budgetedRequestsAttempted,
+        priorEstimatedSpendMyr: priorTotals.totalEstimatedCostMyr,
+        priorPotentialChargeableReserveMyr: priorTotals.totalPotentialChargeableReserveMyr,
+        maxEstimatedSpendMyr: config.maxEstimatedSpendMyr,
+      }
+    );
+
+    let provider: VisualExtractionProvider;
+    let modelVerification: unknown = null;
+
+    if (config.mode === "live") {
+      if (priorTotals.budgetedRequestsAttempted >= config.maxLiveRequests) {
         console.error(
-          `\n[BLOCKED] Configured model "${config.modelId}" was not found in models.list(). Refusing silent model substitution.`
+          `\n[BLOCKED] Persistent live ledger already reached request cap (${priorTotals.budgetedRequestsAttempted}/${config.maxLiveRequests}).`
         );
-        process.exit(2);
+        process.exitCode = 2;
+        return;
+      }
+      if (priorTotals.totalConservativeCommittedSpendMyr >= config.maxEstimatedSpendMyr) {
+        console.error(
+          `\n[BLOCKED] Persistent live ledger already reached RM${config.maxEstimatedSpendMyr.toFixed(2)} experimental spend cap ` +
+            `(measured RM${priorTotals.totalEstimatedCostMyr.toFixed(4)} + chargeable reserve RM${priorTotals.totalPotentialChargeableReserveMyr.toFixed(4)}).`
+        );
+        process.exitCode = 2;
+        return;
+      }
+
+      const gemini = new GeminiExtractionProvider(config.apiKey!);
+      if (config.verifyModelList && gemini.verifyModel) {
+        const t0 = performance.now();
+        try {
+          const info = await gemini.verifyModel(config.modelId);
+          modelVerification = info;
+          budget.logNetworkOperation({
+            timestamp: new Date().toISOString(),
+            operation: "models.list(verifyModel)",
+            modelId: config.modelId,
+            outcome: info.found ? "found" : "not-found",
+            durationMs: Number((performance.now() - t0).toFixed(2)),
+            countedTowardInferenceBudget: false,
+          });
+          if (!info.found) {
+            console.error(
+              `\n[BLOCKED] Configured model "${config.modelId}" was not found in models.list(). Refusing silent model substitution.`
+            );
+            process.exitCode = 2;
+            return;
+          }
+        } catch (err) {
+          const safeErr = sanitizeSecrets(
+            err instanceof Error ? err.message : String(err),
+            config.apiKey
+          );
+          budget.logNetworkOperation({
+            timestamp: new Date().toISOString(),
+            operation: "models.list(verifyModel)",
+            modelId: config.modelId,
+            outcome: `error: ${safeErr}`,
+            durationMs: Number((performance.now() - t0).toFixed(2)),
+            countedTowardInferenceBudget: false,
+          });
+          console.error(`\n[BLOCKED] models.list() verification failed: ${safeErr}`);
+          process.exitCode = 2;
+          return;
+        }
+      }
+      provider = gemini;
+    } else {
+      provider = new MockExtractionProvider("none");
+    }
+
+    const cacheDir = path.join(EXP06_OUT_DIR, config.mode === "live" ? "cache-live" : "cache-mock");
+    const cache = new LocalExtractionCache(cacheDir);
+    if (config.mode === "mock") {
+      cache.clear();
+    }
+
+    const seenPerApproach = new Map<ExtractionApproach, Set<string>>();
+    for (const app of APPROACHES) seenPerApproach.set(app, new Set<string>());
+
+    const results: ExtractionAttemptResult[] = [];
+    const evaluations: Array<Record<string, unknown>> = [];
+
+    for (const job of jobs) {
+      const res = await executeExtractionJob(
+        job,
+        provider,
+        config,
+        budget,
+        cache,
+        seenPerApproach.get(job.approach)!,
+        { ledger, runId }
+      );
+      results.push(res);
+      const refCase = refSuite.cases.find((c) => c.caseId === job.caseId)!;
+      evaluations.push(evaluateAgainstReference(res, refCase));
+
+      const costLabel =
+        res.usage.costStatus === "measured-from-usage" && res.usage.estimatedCostMyr !== null
+          ? `RM${res.usage.estimatedCostMyr.toFixed(5)} (measured)`
+          : res.usage.costStatus === "potentially-chargeable-unknown-usage"
+            ? `RM${(res.usage.potentialChargeableCostMyr ?? 0).toFixed(5)} (chargeable-reserve)`
+            : "RM0 (no-network)";
+      console.log(
+        `  [${config.mode}] ${job.caseId} | ${job.approach.padEnd(19)} | outcome=${res.outcome.padEnd(17)} | ` +
+          `valid=${res.validationPassed} | cache=${res.provenance.cacheHit} | ${res.usage.durationMs}ms | ` +
+          `tokens=${res.usage.inputTokenCount ?? "-"}/${res.usage.outputTokenCount ?? "-"}/th=${res.usage.thinkingTokenCount ?? "-"} | ` +
+          `cost=${costLabel}`
+      );
+
+      if (budget.isHalted() || budget.getSummary().remainingRequests === 0) {
+        if (budget.isHalted()) {
+          console.error(`\n[HALTED] Stopping sequential execution immediately: ${budget.getStopReason()}`);
+        }
+        break;
       }
     }
-    provider = gemini;
-  } else {
-    provider = new MockExtractionProvider("none");
-  }
 
-  const cacheDir = path.join(EXP06_OUT_DIR, config.mode === "live" ? "cache-live" : "cache-mock");
-  const cache = new LocalExtractionCache(cacheDir);
-  if (config.mode === "mock") {
-    cache.clear();
-  }
+    // In mock mode, also demonstrate local cache reuse & explicit cache bypass cleanly
+    let cacheReuseDemo: Record<string, unknown> | null = null;
+    if (config.mode === "mock" && provider instanceof MockExtractionProvider) {
+      const callsAfterFirstPass = provider.callCount;
+      const replaySeen = new Set<string>();
+      const replayRes = await executeExtractionJob(
+        jobs[1]!,
+        provider,
+        { ...config, bypassCache: false },
+        budget,
+        cache,
+        replaySeen,
+        { ledger, runId }
+      );
+      const callsAfterCacheHit = provider.callCount;
 
-  const seenPerApproach = new Map<ExtractionApproach, Set<string>>();
-  for (const app of APPROACHES) seenPerApproach.set(app, new Set<string>());
+      const bypassBudget = new RequestBudgetGuard(2, config.maxImageBytes, config.maxImagePixels);
+      const bypassSeen = new Set<string>();
+      const bypassRes = await executeExtractionJob(
+        jobs[1]!,
+        provider,
+        { ...config, bypassCache: true },
+        bypassBudget,
+        cache,
+        bypassSeen
+      );
+      const callsAfterBypass = provider.callCount;
 
-  const results: ExtractionAttemptResult[] = [];
-  const evaluations: Array<Record<string, unknown>> = [];
-
-  for (const job of jobs) {
-    const res = await executeExtractionJob(
-      job,
-      provider,
-      config,
-      budget,
-      cache,
-      seenPerApproach.get(job.approach)!,
-      { ledger, runId }
-    );
-    results.push(res);
-    const refCase = refSuite.cases.find((c) => c.caseId === job.caseId)!;
-    evaluations.push(evaluateAgainstReference(res, refCase));
-
-    const costLabel =
-      res.usage.estimatedCostMyr !== null ? `RM${res.usage.estimatedCostMyr.toFixed(5)}` : "n/a";
-    console.log(
-      `  [${config.mode}] ${job.caseId} | ${job.approach.padEnd(19)} | outcome=${res.outcome.padEnd(17)} | ` +
-        `valid=${res.validationPassed} | cache=${res.provenance.cacheHit} | ${res.usage.durationMs}ms | ` +
-        `tokens=${res.usage.inputTokenCount ?? "-"}/${res.usage.outputTokenCount ?? "-"}/th=${res.usage.thinkingTokenCount ?? "-"} | ` +
-        `estCost=${costLabel}`
-    );
-
-    if (budget.isHalted() || budget.getSummary().remainingRequests === 0) {
-      if (budget.isHalted()) {
-        console.error(`\n[HALTED] Stopping sequential execution immediately: ${budget.getStopReason()}`);
-      }
-      break;
+      cacheReuseDemo = {
+        testedJob: `${jobs[1]!.caseId}:${jobs[1]!.approach}`,
+        callsAfterFirstPass,
+        cacheHitServed: replayRes.provenance.cacheHit,
+        cacheHitCountedTowardBudget: replayRes.usage.countedTowardRequestBudget,
+        callsAfterCacheHit,
+        cacheBypassServedFromCache: bypassRes.provenance.cacheHit,
+        cacheBypassCountedTowardBudget: bypassRes.usage.countedTowardRequestBudget,
+        callsAfterBypass,
+      };
     }
-  }
 
-  // In mock mode, also demonstrate local cache reuse & explicit cache bypass cleanly!
-  let cacheReuseDemo: Record<string, unknown> | null = null;
-  if (config.mode === "mock" && provider instanceof MockExtractionProvider) {
-    const callsAfterFirstPass = provider.callCount;
-    const replaySeen = new Set<string>();
-    const replayRes = await executeExtractionJob(
-      jobs[1]!,
-      provider,
-      { ...config, bypassCache: false },
-      budget,
-      cache,
-      replaySeen,
-      { ledger, runId }
+    const budgetSummary = budget.getSummary();
+    const outFile = path.join(
+      EXP06_OUT_DIR,
+      config.mode === "live" ? "live-results.json" : "mock-results.json"
     );
-    const callsAfterCacheHit = provider.callCount;
-
-    const bypassBudget = new RequestBudgetGuard(2, config.maxImageBytes, config.maxImagePixels);
-    const bypassSeen = new Set<string>();
-    const bypassRes = await executeExtractionJob(
-      jobs[1]!,
-      provider,
-      { ...config, bypassCache: true },
-      bypassBudget,
-      cache,
-      bypassSeen
-    );
-    const callsAfterBypass = provider.callCount;
-
-    cacheReuseDemo = {
-      testedJob: `${jobs[1]!.caseId}:${jobs[1]!.approach}`,
-      callsAfterFirstPass,
-      cacheHitServed: replayRes.provenance.cacheHit,
-      cacheHitCountedTowardBudget: replayRes.usage.countedTowardRequestBudget,
-      callsAfterCacheHit,
-      cacheBypassServedFromCache: bypassRes.provenance.cacheHit,
-      cacheBypassCountedTowardBudget: bypassRes.usage.countedTowardRequestBudget,
-      callsAfterBypass,
+    const reportPayload = {
+      schemaVersion: "exp06-run-results-v1",
+      mode: config.mode,
+      isLiveApiExecution: config.mode === "live",
+      recordedAt: new Date().toISOString(),
+      authorizedSyntheticSuiteVerified: allowlistCheck.ok,
+      config: getSafeConfigSnapshot(config),
+      modelVerification,
+      networkOperationsSummary: {
+        inferenceNetworkCallCount: budgetSummary.inferenceNetworkCallCount,
+        nonInferenceNetworkCallCount: budgetSummary.nonInferenceNetworkCallCount,
+        inferenceNetworkOperations: budgetSummary.inferenceNetworkOperations,
+        nonInferenceNetworkOperations: budgetSummary.nonInferenceNetworkOperations,
+      },
+      budgetSummary,
+      usageLedgerTotals: ledger.getTotals(),
+      cacheReuseDemo,
+      evaluations,
+      results,
     };
+    fs.writeFileSync(outFile, JSON.stringify(reportPayload, null, 2));
+    console.log(`\nWrote ${config.mode} results to ${outFile}`);
+    console.log(
+      `Network operations: inference=${budgetSummary.inferenceNetworkCallCount}, ` +
+        `non-inference=${budgetSummary.nonInferenceNetworkCallCount}`
+    );
+    console.log(`Budget summary:`, JSON.stringify(budgetSummary));
+    console.log(`Ledger totals (${ledgerPath}):`, JSON.stringify(ledger.getTotals()));
+  } finally {
+    liveLock?.release();
   }
-
-  const outFile = path.join(
-    EXP06_OUT_DIR,
-    config.mode === "live" ? "live-results.json" : "mock-results.json"
-  );
-  const reportPayload = {
-    schemaVersion: "exp06-run-results-v1",
-    mode: config.mode,
-    isLiveApiExecution: config.mode === "live",
-    recordedAt: new Date().toISOString(),
-    config: getSafeConfigSnapshot(config),
-    modelVerification,
-    budgetSummary: budget.getSummary(),
-    usageLedgerTotals: ledger.getTotals(),
-    cacheReuseDemo,
-    evaluations,
-    results,
-  };
-  fs.writeFileSync(outFile, JSON.stringify(reportPayload, null, 2));
-  console.log(`\nWrote ${config.mode} results to ${outFile}`);
-  console.log(`Budget summary:`, JSON.stringify(budget.getSummary()));
-  console.log(`Ledger totals (${ledgerPath}):`, JSON.stringify(ledger.getTotals()));
 }
 
 main().catch((err) => {
-  console.error(err);
+  const safeMsg = sanitizeSecrets(
+    err instanceof Error ? (err.stack ?? err.message) : String(err),
+    process.env["GEMINI_API_KEY"]
+  );
+  console.error(safeMsg);
   process.exit(1);
 });
