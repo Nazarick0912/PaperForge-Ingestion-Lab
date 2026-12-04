@@ -14,11 +14,12 @@ Reproducible technical laboratory investigating **local native PDF extraction, d
 
 ## Directory Layout
 
-- `fixtures/` — Place the 4 private educational PDFs here (`Pdf Diagram Testing.pdf`, `Pdf Math Testing.pdf`, `Pdf Table Testing.pdf`, `Pdf Scanned Exam Testing.pdf`). Contains generated `synthetic-eval.pdf` and `synthetic-eval.expected.json`.
-- `src/` — Stage A (`pdfjs-dist@6.5.438` + `@napi-rs/canvas@1.2.1`), shared geometry & deterministic visual-region detector, synthetic fixture generator, PDF.js safety tests, and metrics aggregator.
+- `fixtures/` — Place the 4 private educational PDFs here (`Pdf Diagram Testing.pdf`, `Pdf Math Testing.pdf`, `Pdf Table Testing.pdf`, `Pdf Scanned Exam Testing.pdf`). Contains generated `synthetic-eval.pdf`, `synthetic-eval.expected.json`, and `exp06-reference-expectations.json`.
+- `src/` — Stage A (`pdfjs-dist@6.5.438` + `@napi-rs/canvas@1.2.1`), shared geometry & deterministic visual-region detector, synthetic fixture generator, PDF.js safety tests, metrics aggregator, and `src/exp06/` (EXP-06 Gemini API proof of concept, mock harness, cache, and reliability tests).
 - `python/` — Stage B (`pymupdf==2.2`) reference extractor & safety tests; Stage C (`docling==2.156.0` CPU-only, OCR=off) model prefetcher, extractor, and safety tests.
-- `outputs/` — Generated reference renders, color-coded annotated overlays, region crops, full-page fallbacks, `extraction.json`, `benchmark-summary.json`, safety reports, and `metrics-summary.json`.
+- `outputs/` — Generated reference renders, color-coded annotated overlays, region crops, full-page fallbacks, `extraction.json`, `benchmark-summary.json`, safety reports, `metrics-summary.json`, and `outputs/exp06/` (dry-run manifest, mock/live results, reliability report, local cache).
 - `experiment-report.md` — Full EXP-05 evaluation report (Sections A–N).
+- `experiment-06-report.md` — Full EXP-06 targeted Gemini API & visual extraction report (Sections A–N).
 
 ## Reproduction Steps
 
@@ -87,3 +88,38 @@ This writes `outputs/metrics-summary.json` containing synthetic ground-truth rou
 - **Purple dashed box (`[DECO]`):** Repeated decorative candidate (excluded from vision crops)
 - **Amber dashed box (`[UNCERTAIN]`):** Uncertain shaded box/callout candidate
 - **Orange solid box (`[full-page]`):** Full-page vision or full-page fallback route
+
+## EXP-06: Targeted Gemini API Visual Extraction Proof of Concept
+
+EXP-06 evaluates targeted multimodal extraction on 4 controlled cases from `synthetic-eval.pdf` across 3 approaches (`A-full-page`, `B-crop-only`, `C-crop-plus-context`) for a maximum of 12 sequential requests. Real university PDFs are excluded by default.
+
+### 1. Local Verification (Zero External Network Calls)
+
+```powershell
+# Run all 16 automated reliability, validation, injection, budget, and cache tests
+pnpm run exp06:test-reliability
+
+# Generate the 12-request dry-run manifest (outputs/exp06/dry-run-manifest.json)
+pnpm run exp06:dry-run
+
+# Run full 12-request deterministic mock pipeline + cache reuse/bypass verification
+pnpm run exp06:mock
+```
+
+### 2. Optional Authorized Free-Tier Live Execution
+
+Live Gemini API calls are **disabled by default** and require explicit free-tier project authorization plus a local environment variable (see `.env.example`; never commit real keys):
+
+```powershell
+$env:GEMINI_API_KEY = "<YOUR_FREE_TIER_API_KEY>"
+$env:PAPERFORGE_GEMINI_MODEL = "gemini-4-hydrogen"
+$env:PAPERFORGE_LIVE_MODE = "true"
+$env:PAPERFORGE_LIVE_AUTHORIZED_FREE_TIER = "true"
+$env:PAPERFORGE_MAX_LIVE_REQUESTS = "12"
+
+# Verifies model presence via models.list() (no silent substitution) and runs <= 12 sequential requests
+pnpm run exp06:live
+
+# To bypass local validated cache for repeatability measurements:
+node dist/exp06/run-exp06.js --mode live --verify-models --no-cache
+```
