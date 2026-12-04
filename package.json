@@ -14,7 +14,10 @@
     "exp06:dry-run": "tsc && node dist/exp06/run-exp06.js --mode dry-run",
     "exp06:mock": "tsc && node dist/exp06/run-exp06.js --mode mock",
     "exp06:live": "tsc && node dist/exp06/run-exp06.js --mode live --verify-models",
-    "exp06:test-reliability": "tsc && node dist/exp06/test-reliability.js"
+    "exp06:test-reliability": "tsc && node dist/exp06/test-reliability.js",
+    "exp07:ingest": "tsc && node dist/exp07/cli.js",
+    "exp07:test": "tsc && node dist/exp07/test-pipeline.js",
+    "exp07:corpus": "tsc && node dist/exp07/run-corpus.js"
   },
   "engines": {
     "node": ">=24.0.0"

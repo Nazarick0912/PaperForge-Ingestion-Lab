@@ -99,6 +99,19 @@ export class GeminiExtractionProvider implements VisualExtractionProvider {
       warnings.push(`Non-STOP finishReason reported by provider: ${finishReason}`);
     }
 
+    const mapModalityDetails = (
+      details?: Array<{ modality?: unknown; tokenCount?: number }>
+    ) => {
+      if (!Array.isArray(details) || details.length === 0) return null;
+      const mapped = details
+        .filter((d) => d && d.modality !== undefined && typeof d.tokenCount === "number")
+        .map((d) => ({
+          modality: String(d.modality),
+          tokenCount: d.tokenCount!,
+        }));
+      return mapped.length > 0 ? mapped : null;
+    };
+
     return {
       providerName: this.providerName,
       rawText,
@@ -109,6 +122,8 @@ export class GeminiExtractionProvider implements VisualExtractionProvider {
       outputTokenCount: usage?.candidatesTokenCount ?? null,
       thinkingTokenCount: usage?.thoughtsTokenCount ?? null,
       totalTokenCount: usage?.totalTokenCount ?? null,
+      promptTokensDetails: mapModalityDetails(usage?.promptTokensDetails),
+      candidatesTokensDetails: mapModalityDetails(usage?.candidatesTokensDetails),
       usageSource: "live-gemini-api",
       warnings,
     };

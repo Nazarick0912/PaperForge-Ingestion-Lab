@@ -1,8 +1,20 @@
 {
-  "schemaVersion": "exp06-reference-v1",
+  "schemaVersion": "exp06-reference-v1.1",
   "sourceDocument": "synthetic-eval.pdf",
   "sourceDocumentSha256": "d7e9fd82652d30ab256d2b03e37058bba8ffb80f314896b88a6d9ed2b624990f",
   "authoredBeforeLiveInference": true,
+  "revisionHistory": [
+    {
+      "version": "exp06-reference-v1",
+      "date": "2026-12-04",
+      "note": "Initial pre-inference reference expectations authored before EXP-06 live run."
+    },
+    {
+      "version": "exp06-reference-v1.1",
+      "date": "2026-12-04",
+      "note": "EXP-07 correction: visual pixel audit during EXP-06B proved synthetic-eval.pdf p04 draws the burgundy 'retry' bracket connector WITHOUT an arrowhead. Corrected case-2-flowchart retry relationship expectation from directed arrow ('3 -> 2') to visually undirected connector ('3 <-> 2', no drawn arrowhead), while preserving prior EXP-06/EXP-06B evaluation records unmodified."
+    }
+  ],
   "cases": [
     {
       "caseId": "case-1-diagram",
@@ -62,8 +74,9 @@
         "1. Load PDF Snapshot -> 2. Extract Text & Ops",
         "2. Extract Text & Ops -> 3. Group Visual Regions",
         "3. Group Visual Regions -> 4. Emit Routing Plan",
-        "3. Group Visual Regions -> 2. Extract Text & Ops (retry)"
+        "3. Group Visual Regions <-> 2. Extract Text & Ops (retry; visually undirected bracket without arrowhead in synthetic PDF)"
       ],
+      "historicalPreCorrectionNote": "EXP-06 v1 originally listed '3. Group Visual Regions -> 2. Extract Text & Ops (retry)' assuming a directed arrow before EXP-06B pixel inspection confirmed the missing arrowhead.",
       "contextOnlyFacts": [
         "strictly of PDF vector paths and native node labels"
       ]

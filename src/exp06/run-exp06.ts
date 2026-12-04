@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import type { DocumentExtractionResult, PageExtractionResult } from "../schema.js";
+import type { DocumentExtractionResult, NativeTextBlock, PageExtractionResult } from "../schema.js";
+import { countTrueNativeTextOverlap } from "../exp07/dedup.js";
 import { RequestBudgetGuard } from "./budget.js";
 import {
   computeExtractionCacheKey,
@@ -143,7 +144,8 @@ function selectRelevantNativeContext(
 
 function evaluateAgainstReference(
   res: ExtractionAttemptResult,
-  ref: ReferenceCase
+  ref: ReferenceCase,
+  pageNativeBlocks: NativeTextBlock[]
 ): Record<string, unknown> {
   if (!res.validationPassed || !res.extractedPayload) {
     return {
@@ -201,6 +203,8 @@ function evaluateAgainstReference(
     }
   }
 
+  const overlapAudit = countTrueNativeTextOverlap(p.newlyRecoveredText, pageNativeBlocks);
+
   return {
     caseId: ref.caseId,
     approach: res.approach,
@@ -212,7 +216,9 @@ function evaluateAgainstReference(
     relationshipCount: p.observableRelationships.length,
     tableCellExactMatch: tableTotalCells !== null ? `${tableExactCells}/${tableTotalCells}` : null,
     equationSymbolRecall: eqTotal !== null ? `${eqHit}/${eqTotal}` : null,
-    duplicatedNativeTextLines: p.newlyRecoveredText.length,
+    newlyRecoveredTextLineCount: p.newlyRecoveredText.length,
+    duplicatedNativeTextLines: overlapAudit.overlappingLineCount,
+    genuinelyNewVisualTextLines: overlapAudit.genuinelyNewLineCount,
     unreadableOrUncertainCount: p.unreadableOrUncertain.length,
   };
 }
@@ -593,7 +599,8 @@ async function main(): Promise<void> {
       );
       results.push(res);
       const refCase = refSuite.cases.find((c) => c.caseId === job.caseId)!;
-      evaluations.push(evaluateAgainstReference(res, refCase));
+      const pageObj = syntheticDoc.pages.find((p) => p.pageNumber === refCase.pageNumber);
+      evaluations.push(evaluateAgainstReference(res, refCase, pageObj?.nativeTextBlocks ?? []));
 
       const costLabel =
         res.usage.costStatus === "measured-from-usage" && res.usage.estimatedCostMyr !== null

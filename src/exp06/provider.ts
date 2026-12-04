@@ -19,6 +19,11 @@ export interface ProviderExtractionRequest {
   abortSignal: AbortSignal;
 }
 
+export interface ModalityTokenCountEntry {
+  modality: string;
+  tokenCount: number;
+}
+
 export interface ProviderRawResponse {
   providerName: string;
   rawText: string | null;
@@ -29,7 +34,10 @@ export interface ProviderRawResponse {
   outputTokenCount: number | null;
   thinkingTokenCount: number | null;
   totalTokenCount: number | null;
-  usageSource: "live-gemini-api" | "deterministic-mock-not-live";
+  /** Modality-specific input token counts (e.g. IMAGE, TEXT) when exposed by the SDK; null when absent (never invented). */
+  promptTokensDetails?: ModalityTokenCountEntry[] | null;
+  candidatesTokensDetails?: ModalityTokenCountEntry[] | null;
+  usageSource: "live-gemini-api" | "deterministic-mock-not-live" | "recorded-live-replay";
   warnings: string[];
 }
 

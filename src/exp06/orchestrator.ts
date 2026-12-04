@@ -514,6 +514,8 @@ export async function executeExtractionJob(
         outputTokenCount: rawResp.outputTokenCount,
         thinkingTokenCount: rawResp.thinkingTokenCount,
         totalTokenCount: rawResp.totalTokenCount,
+        promptTokensDetails: rawResp.promptTokensDetails ?? null,
+        candidatesTokensDetails: rawResp.candidatesTokensDetails ?? null,
         projectedMaxCostUsd: projected?.projectedMaxCostUsd ?? null,
         projectedMaxCostMyr: projected?.projectedMaxCostMyr ?? null,
         estimatedCostUsd: cost.estimatedCostUsd,

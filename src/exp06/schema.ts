@@ -99,6 +99,11 @@ export type CostAccountingStatus =
   | "potentially-chargeable-unknown-usage"
   | "zero-no-network-call";
 
+export interface ModalityTokenMetric {
+  modality: string;
+  tokenCount: number;
+}
+
 export interface ExtractionUsageMetrics {
   durationMs: number;
   imageWidthPx: number;
@@ -110,6 +115,8 @@ export interface ExtractionUsageMetrics {
   outputTokenCount: number | null;
   thinkingTokenCount: number | null;
   totalTokenCount: number | null;
+  promptTokensDetails?: ModalityTokenMetric[] | null;
+  candidatesTokensDetails?: ModalityTokenMetric[] | null;
   projectedMaxCostUsd: number | null;
   projectedMaxCostMyr: number | null;
   estimatedCostUsd: number | null;
@@ -118,7 +125,11 @@ export interface ExtractionUsageMetrics {
   costStatus: CostAccountingStatus;
   usdToMyrRate: number;
   finishReason: string | null;
-  usageSource: "live-gemini-api" | "deterministic-mock-not-live" | "cache-hit-no-inference";
+  usageSource:
+    | "live-gemini-api"
+    | "deterministic-mock-not-live"
+    | "cache-hit-no-inference"
+    | "recorded-live-replay";
   countedTowardRequestBudget: boolean;
 }
 
