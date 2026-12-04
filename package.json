@@ -1,0 +1,27 @@
+{
+  "name": "paperforge-ingestion-lab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "EXP-05: Native PDF Extraction & Visual Region Detection Laboratory for PaperForge",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "generate:synthetic": "tsc && node dist/generate-synthetic.js",
+    "run:pdfjs": "tsc && node dist/run-pdfjs.js",
+    "test:safety": "tsc && node dist/test-safety-pdfjs.js",
+    "metrics:aggregate": "tsc && node dist/aggregate-metrics.js"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "pdfjs-dist": "6.5.438"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "pdf-lib": "1.17.1",
+    "typescript": "6.0.3"
+  }
+}

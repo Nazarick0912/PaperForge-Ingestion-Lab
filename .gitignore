@@ -1,0 +1,18 @@
+# Dependencies & virtual environments
+node_modules/
+dist/
+.venv-pymupdf/
+.venv-docling/
+__pycache__/
+*.pyc
+
+# Private educational fixtures and generated outputs
+fixtures/*.pdf
+!fixtures/README.md
+outputs/
+tmp/
+
+# Logs & OS artifacts
+*.log
+.DS_Store
+Thumbs.db

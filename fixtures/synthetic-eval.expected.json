@@ -1,0 +1,346 @@
+{
+  "filename": "synthetic-eval.pdf",
+  "fileHashSha256": "d7e9fd82652d30ab256d2b03e37058bba8ffb80f314896b88a6d9ed2b624990f",
+  "pageCount": 11,
+  "pages": [
+    {
+      "pageNumber": 1,
+      "scenario": "Sparse title page (few characters, no visual elements)",
+      "expectedRouting": "native-only",
+      "expectedTextSubstrings": [
+        "PaperForge EXP-05",
+        "Synthetic Ground-Truth Evaluation Suite",
+        "11 Controlled Extraction Scenarios"
+      ],
+      "expectedRegions": [],
+      "decorativeRegions": [],
+      "rotation": 0,
+      "displayedWidthPt": 612,
+      "displayedHeightPt": 792
+    },
+    {
+      "pageNumber": 2,
+      "scenario": "Pure native text with repeated decorative corner logo",
+      "expectedRouting": "native-only",
+      "expectedTextSubstrings": [
+        "Section 1: Pure Native Text Extraction",
+        "repeated decorative",
+        "Clean native-only routing"
+      ],
+      "expectedRegions": [],
+      "decorativeRegions": [
+        {
+          "id": "syn-p2-deco-logo",
+          "kind": "decorative",
+          "bbox": {
+            "x0": 0.8497,
+            "y0": 0.0278,
+            "x1": 0.9379,
+            "y1": 0.0732
+          },
+          "description": "Repeated PF LAB corner logo",
+          "mustDetect": false
+        }
+      ],
+      "rotation": 0,
+      "displayedWidthPt": 612,
+      "displayedHeightPt": 792
+    },
+    {
+      "pageNumber": 3,
+      "scenario": "Native text alongside embedded raster diagram, caption, and adjacent text",
+      "expectedRouting": "native-plus-regions",
+      "expectedTextSubstrings": [
+        "Section 2: Embedded Raster Diagram with Adjacent Text",
+        "Figure 1: Free-body diagram",
+        "Adjacent explanation:",
+        "Concluding native prose"
+      ],
+      "expectedRegions": [
+        {
+          "id": "syn-p3-raster-diagram",
+          "kind": "embedded-image",
+          "bbox": {
+            "x0": 0.1046,
+            "y0": 0.2361,
+            "x1": 0.5621,
+            "y1": 0.5051
+          },
+          "description": "Embedded physics free-body raster diagram and Figure 1 caption",
+          "mustDetect": true
+        }
+      ],
+      "decorativeRegions": [
+        {
+          "id": "syn-p3-deco-logo",
+          "kind": "decorative",
+          "bbox": {
+            "x0": 0.8497,
+            "y0": 0.0278,
+            "x1": 0.9379,
+            "y1": 0.0732
+          },
+          "description": "Repeated PF LAB corner logo",
+          "mustDetect": false
+        }
+      ],
+      "rotation": 0,
+      "displayedWidthPt": 612,
+      "displayedHeightPt": 792
+    },
+    {
+      "pageNumber": 4,
+      "scenario": "Vector-only flowchart with boxes, arrows, labels, and caption",
+      "expectedRouting": "native-plus-regions",
+      "expectedTextSubstrings": [
+        "Section 3: Vector-Only Flowchart",
+        "1. Load PDF Snapshot",
+        "4. Emit Routing Plan",
+        "Figure 2: Vector-only ingestion flowchart."
+      ],
+      "expectedRegions": [
+        {
+          "id": "syn-p4-vector-flowchart",
+          "kind": "vector-graphic",
+          "bbox": {
+            "x0": 0.3203,
+            "y0": 0.197,
+            "x1": 0.8186,
+            "y1": 0.654
+          },
+          "description": "Vector-only flowchart (4 boxes, arrows, retry branch, Figure 2 caption)",
+          "mustDetect": true
+        }
+      ],
+      "decorativeRegions": [
+        {
+          "id": "syn-p4-deco-logo",
+          "kind": "decorative",
+          "bbox": {
+            "x0": 0.8497,
+            "y0": 0.0278,
+            "x1": 0.9379,
+            "y1": 0.0732
+          },
+          "description": "Repeated PF LAB corner logo",
+          "mustDetect": false
+        }
+      ],
+      "rotation": 0,
+      "displayedWidthPt": 612,
+      "displayedHeightPt": 792
+    },
+    {
+      "pageNumber": 5,
+      "scenario": "Vector-ruled table with positioned cell text and caption",
+      "expectedRouting": "native-plus-regions",
+      "expectedTextSubstrings": [
+        "Section 4: Vector Table with Positioned Text",
+        "Baseline A",
+        "96.4",
+        "Table 1: Experimental yield measurements"
+      ],
+      "expectedRegions": [
+        {
+          "id": "syn-p5-vector-table",
+          "kind": "table",
+          "bbox": {
+            "x0": 0.1176,
+            "y0": 0.2298,
+            "x1": 0.8824,
+            "y1": 0.4924
+          },
+          "description": "4x5 vector-ruled table with header shading and Table 1 caption",
+          "mustDetect": true
+        }
+      ],
+      "decorativeRegions": [
+        {
+          "id": "syn-p5-deco-logo",
+          "kind": "decorative",
+          "bbox": {
+            "x0": 0.8497,
+            "y0": 0.0278,
+            "x1": 0.9379,
+            "y1": 0.0732
+          },
+          "description": "Repeated PF LAB corner logo",
+          "mustDetect": false
+        }
+      ],
+      "rotation": 0,
+      "displayedWidthPt": 612,
+      "displayedHeightPt": 792
+    },
+    {
+      "pageNumber": 6,
+      "scenario": "Mathematical expressions represented visually (raster + vector equation)",
+      "expectedRouting": "native-plus-regions",
+      "expectedTextSubstrings": [
+        "Section 5: Mathematical Expressions Represented Visually",
+        "Gaussian integral",
+        "Vector-drawn fraction"
+      ],
+      "expectedRegions": [
+        {
+          "id": "syn-p6-raster-equation",
+          "kind": "embedded-image",
+          "bbox": {
+            "x0": 0.1895,
+            "y0": 0.1881,
+            "x1": 0.8105,
+            "y1": 0.2929
+          },
+          "description": "Rasterized Gaussian integral formula",
+          "mustDetect": true
+        },
+        {
+          "id": "syn-p6-vector-equation",
+          "kind": "vector-graphic",
+          "bbox": {
+            "x0": 0.2288,
+            "y0": 0.423,
+            "x1": 0.7516,
+            "y1": 0.5265
+          },
+          "description": "Vector-drawn quadratic formula with fraction bar and radical path",
+          "mustDetect": true
+        }
+      ],
+      "decorativeRegions": [],
+      "rotation": 0,
+      "displayedWidthPt": 612,
+      "displayedHeightPt": 792
+    },
+    {
+      "pageNumber": 7,
+      "scenario": "Completely blank page (no text, no images, no paths)",
+      "expectedRouting": "blank-page",
+      "expectedTextSubstrings": [],
+      "expectedRegions": [],
+      "decorativeRegions": [],
+      "rotation": 0,
+      "displayedWidthPt": 612,
+      "displayedHeightPt": 792
+    },
+    {
+      "pageNumber": 8,
+      "scenario": "Small meaningful logic gate symbol + repeated decorative corner logo",
+      "expectedRouting": "native-plus-regions",
+      "expectedTextSubstrings": [
+        "Section 6: Small Meaningful Visual Element",
+        "Question 4: Identify the digital logic gate"
+      ],
+      "expectedRegions": [
+        {
+          "id": "syn-p8-small-logic-gate",
+          "kind": "vector-graphic",
+          "bbox": {
+            "x0": 0.2418,
+            "y0": 0.2172,
+            "x1": 0.4085,
+            "y1": 0.25
+          },
+          "description": "Small unique NAND logic gate vector symbol with A/B/Y labels",
+          "mustDetect": true
+        }
+      ],
+      "decorativeRegions": [
+        {
+          "id": "syn-p8-deco-logo",
+          "kind": "decorative",
+          "bbox": {
+            "x0": 0.8497,
+            "y0": 0.0278,
+            "x1": 0.9379,
+            "y1": 0.0732
+          },
+          "description": "Repeated PF LAB corner logo",
+          "mustDetect": false
+        }
+      ],
+      "rotation": 0,
+      "displayedWidthPt": 612,
+      "displayedHeightPt": 792
+    },
+    {
+      "pageNumber": 9,
+      "scenario": "Full-page scanned raster exam image with zero native text",
+      "expectedRouting": "full-page-vision",
+      "expectedTextSubstrings": [],
+      "expectedRegions": [
+        {
+          "id": "syn-p9-full-page-scan",
+          "kind": "full-page",
+          "bbox": {
+            "x0": 0,
+            "y0": 0,
+            "x1": 1,
+            "y1": 1
+          },
+          "description": "Full-page raster image covering entire page",
+          "mustDetect": true
+        }
+      ],
+      "decorativeRegions": [],
+      "rotation": 0,
+      "displayedWidthPt": 612,
+      "displayedHeightPt": 792
+    },
+    {
+      "pageNumber": 10,
+      "scenario": "Rotated page (/Rotate 90, displayed 792x612) with upright text and raster chart",
+      "expectedRouting": "native-plus-regions",
+      "expectedTextSubstrings": [
+        "Section 7: Rotated Page",
+        "792x612 landscape"
+      ],
+      "expectedRegions": [
+        {
+          "id": "syn-p10-rotated-chart",
+          "kind": "embedded-image",
+          "bbox": {
+            "x0": 0.5303,
+            "y0": 0.482,
+            "x1": 0.8965,
+            "y1": 0.8007
+          },
+          "description": "Bar chart on 90-degree rotated page in displayed top-left normalized coords",
+          "mustDetect": true
+        }
+      ],
+      "decorativeRegions": [],
+      "rotation": 90,
+      "displayedWidthPt": 792,
+      "displayedHeightPt": 612
+    },
+    {
+      "pageNumber": 11,
+      "scenario": "Cropped page (/CropBox [72,100,540,692]) with out-of-crop decoy and vector chart",
+      "expectedRouting": "native-plus-regions",
+      "expectedTextSubstrings": [
+        "Section 8: Cropped Page",
+        "468x592",
+        "Figure 3: Vector chart inside inset CropBox."
+      ],
+      "expectedRegions": [
+        {
+          "id": "syn-p11-cropped-chart",
+          "kind": "vector-graphic",
+          "bbox": {
+            "x0": 0.1239,
+            "y0": 0.3581,
+            "x1": 0.8077,
+            "y1": 0.7703
+          },
+          "description": "Vector bar chart + Figure 3 caption normalized to displayed CropBox",
+          "mustDetect": true
+        }
+      ],
+      "decorativeRegions": [],
+      "rotation": 0,
+      "displayedWidthPt": 468,
+      "displayedHeightPt": 592
+    }
+  ]
+}
