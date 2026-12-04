@@ -1,263 +1,141 @@
-# PaperForge — EXP-09: Final Hybrid Ingestion Acceptance & Production Handoff Report
+# PaperForge — EXP-09 / EXP-09C: Final Hybrid Ingestion Acceptance, Live Evaluation & Laboratory Closure Report
 
 **Date:** 2026-12-04  
-**Repository:** `PaperForge-Ingestion-Lab` (final laboratory validation milestone prior to `DEC-002` approval)  
-**Verified Git Baseline Prior to EXP-09:** `fac86d6` (`docs(exp-08)`), `0f666a9` (`feat(exp-08)`)  
+**Repository:** `PaperForge-Ingestion-Lab` (final laboratory closure supporting `DEC-002`)  
+**Git Baseline Prior to EXP-09C:** `87c2499` (`docs(exp-09)`), `79c10f9` (`feat(exp-09)`)  
 **Verified Runtime Environment:** Windows 11 (`win32 x64`), Node.js `v24.22.3` (ESM), pnpm `11.29.0`, TypeScript `6.0.3`  
-**New Live AI API Calls Executed in EXP-09:** `0` (`EXP-09-LIVE` prepared for manual operator opt-in only; historical EXP-06 ledger `outputs/exp06/usage-ledger.json` verified byte-for-byte untouched at `12/12` calls, `47,512` tokens, `RM0.621633`)
+**Live Run Evaluated:** `EXP-09-LIVE` (`live-2026-12-04T10:47:50.828Z`, executed manually by project owner via `pnpm run exp09:live`; `0` additional API calls during EXP-09C evaluation; both `outputs/exp06/usage-ledger.json` and `outputs/exp09/usage-ledger-exp09.json` preserved untouched)
 
 ---
 
 ## A. Verified Local Acceptance Results
 
-### 1. Final Cross-Experiment Regression & Smoke Matrix
-
-All automated verification suites and multi-format smoke tests completed with **zero failures** and **zero external network calls** (`globalThis.fetch` asserted `0` across every test runner):
+### 1. Cross-Experiment Regression & Smoke Matrix (`0` External Calls)
 
 | Suite / Verification Check | Command | Result | Key Observations |
 | :--- | :--- | :--- | :--- |
-| **TypeScript Typecheck** | `pnpm run typecheck` | **PASS** | `0` errors across EXP-05–EXP-09 modules |
-| **TypeScript Build** | `pnpm run build` | **PASS** | Clean ESM emit to `dist/` |
-| **EXP-06 Reliability & Spend Guard Suite** | `node dist/exp06/test-reliability.js` | **`26/26` PASS** | Pre-dispatch spend guard, unknown-usage reserves, exclusive lock, cache isolation, secret redaction |
-| **EXP-07 Combined PDF Pipeline Suite** | `node dist/exp07/test-pipeline.js` | **`14/14` PASS** | Pure native `ready`, replay SHA-256 strictness, 96-DPI scan non-upscaling, dedup, blank page, `fetchCalls=0` |
-| **EXP-08 Office & Security Suite** | `node dist/exp08/test-office.js` | **`9/9` PASS** | DOCX/PPTX fidelity, magic-byte routing, all 13 OOXML archive/XML security bounds, `fetchCalls=0` |
-| **EXP-09 Final Acceptance Suite** | `node dist/exp09/test-acceptance.js` | **`7/7` PASS** | Multi-MIME + derived PNG, nested PPTX affine + rotated fallback, DOCX locators, uniform provenance, cancellation, `EXP-09-LIVE` gate/projection/lock/v2-cache, `fetchCalls=0` |
-| **EXP-09 Dry-Run Manifest** | `node dist/exp09/run-exp09.js --mode dry-run` | **PASS (`6/6` cases)** | Conservative projected max **`RM0.992117`** (`<= RM2.00` cap, `fits=true`, headroom `RM1.007883`) |
-| **PDF CLI Smoke (`native-only` / `mock-hybrid`)** | `node dist/exp07/cli.js --file fixtures/synthetic-eval.pdf ...` | **PASS (`PARTIAL`)** | `11` pages, `81` native blocks, `9` assets (`missing=0`), `5` deco suppressed, `~2,330 ms` native |
-| **DOCX CLI Smoke (`native-only` / `mock-hybrid`)** | `node dist/exp07/cli.js --file fixtures/synthetic-eval.docx ...` | **PASS (`PARTIAL`)** | `19` body elements, `14` native blocks, `3` assets (`missing=0`), `13.55 ms` native (`2` mock resolved, `3` unsupported/unresolved) |
-| **PPTX CLI Smoke (`native-only` / `mock-hybrid`)** | `node dist/exp07/cli.js --file fixtures/synthetic-eval.pptx ...` | **PASS (`PARTIAL`)** | `6` slides, `14` native blocks, `1` asset (`missing=0`), `4` deco logos suppressed, `16.82 ms` native |
+| **TypeScript Typecheck & Build** | `pnpm run typecheck` / `pnpm run build` | **PASS** | `0` TS errors across EXP-05–EXP-09 |
+| **EXP-06 Reliability & Spend Guard Suite** | `node dist/exp06/test-reliability.js` | **`26/26` PASS** | Pre-dispatch spend guard, unknown-usage reserves, lockfile, cache isolation, secret redaction |
+| **EXP-07 Combined PDF Pipeline Suite** | `node dist/exp07/test-pipeline.js` | **`14/14` PASS** | Pure native `ready`, replay SHA-256 strictness, 96-DPI scan non-upscaling, dedup, blank pages, `fetchCalls=0` |
+| **EXP-08 Office & Security Suite** | `node dist/exp08/test-office.js` | **`9/9` PASS** | DOCX/PPTX fidelity, magic-byte routing, all 13 OOXML archive/XML security controls, `fetchCalls=0` |
+| **EXP-09 Acceptance Suite** | `node dist/exp09/test-acceptance.js` | **`7/7` PASS** | Multi-MIME + derived PNG, nested PPTX affine + rotated fallback, DOCX locators, uniform provenance, cancellation, live gate/projection/lock/v2-cache, `fetchCalls=0` |
+| **CLI Multi-Format Smoke (`PDF`/`DOCX`/`PPTX`)** | `node dist/exp07/cli.js` (`native-only` & `mock-hybrid`) | **`6/6` PASS** | `0` missing assets; native PDF `2,330 ms`, DOCX `13.55 ms`, PPTX `16.82 ms` |
 
-### 2. Focused Implementation Corrections Verified
+### 2. Local Hardening Corrections Verified
 
-1. **Multi-MIME Provider Compatibility & Safe Derived Conversion ([provider.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/provider.ts), [image-mime.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp09/image-mime.ts), [ooxml-security.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp08/ooxml-security.ts), [office-pipeline.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp08/office-pipeline.ts)):**
-   - Widened `ProviderExtractionRequest.imageMimeType` from `"image/png"` to `SupportedGeminiImageMime` (`"image/png" | "image/jpeg" | "image/webp" | "image/heic" | "image/heif"`), aligned with documented Gemini API inline image capabilities.
-   - Upgraded `inspectEmbeddedImageBytes` to extract WebP `VP8 ` / `VP8L` dimensions (in addition to `VP8X`) and detect `HEIC`/`HEIF` `ftyp` signatures.
-   - Added `validateAndPrepareProviderImage`: validates magic bytes against actual image bytes (never blindly trusting file extensions or declared MIME), enforces `maxImagePixels` (`16 MP`) and `maxImageBytes` (`10 MiB`) **before** any decode, passes `PNG`/`JPEG`/`WebP`/`HEIC`/`HEIF` verbatim, and converts static `GIF`/`BMP` to a **separately stored `.derived.png`** while leaving original asset bytes and SHA-256 untouched and persisting a `DerivedImageRecord` on `VisualAssetRecord`.
-   - Verified end-to-end DOCX tests: an embedded JPEG renamed `.png` transmits verified `"image/jpeg"` to the provider; an embedded GIF produces a linked `.derived.png` while preserving original GIF bytes; `EMF`, `SVG`, spoofed text-as-PNG, and 25 MP oversized PNGs are strictly rejected without silent reinterpretation.
-2. **Nested PPTX Group Affine Coordinates & Safe Non-Axis-Aligned Fallback ([pptx-adapter.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp08/pptx-adapter.ts)):**
-   - Implemented exact ECMA-376 axis-aligned affine composition (`composeGroupTransform`) across arbitrary `<p:grpSp>` nesting depths (`off`/`ext` + `chOff`/`chExt`). Verified mathematically on a 2-level nested scaled/translated group (`expected {0.25, 0.25, 0.35, 0.35}`, observed exact `{"x0":0.25,"y0":0.25,"x1":0.35,"y1":0.35}`).
-   - Rotated (`rot != 0`), flipped (`flipH="1"` / `flipV="1"`), partial `chOff`/`chExt`, or degenerate (`chExt <= 0`) groups/shapes refuse to emit inaccurate axis-aligned bounding boxes: they emit `normalizedBbox: null`, `coordinateGranularity: "slide-level"`, preserve all recovered text, and append an explicit coordinate limitation warning.
-3. **DOCX Structural Locators & Non-Fabricated Prompt Provenance ([docx-adapter.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp08/docx-adapter.ts), [prompt-v2.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp07/prompt-v2.ts), [pipeline.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp07/pipeline.ts)):**
-   - Added a dedicated `textboxInPara` counter (`docx:body/p[P]/textbox[1..K]`) independent of other unsupported elements in the same paragraph.
-   - Aligned header/footer paragraph locators to actual 1-based XML `<w:p>` indices (`docx:header[header1.xml]/p[2]` when `<w:p>[1]` is empty) and excluded Word built-in footnote/endnote separator nodes (`id="-1"`, `id="0"`, `type="separator"`).
-   - Wired DOCX merged table `headerCells` (`colSpan`/`rowSpan`) into `office-pipeline.ts` to match PPTX parity.
-   - Populated uniform `sourceLocation: { format: "pdf", physicalPageNumber }` on every PDF asset and content block in `src/exp07/pipeline.ts`, and updated `buildExp07UserPrompt` so DOCX/PPTX multimodal prompts emit genuine structural/slide locations (`physicalPageNumber: null`) instead of placeholder page numbers.
-4. **Cooperative Cancellation & Resource Cleanup ([pdfjs-extractor.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/pdfjs-extractor.ts), [ooxml-security.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp08/ooxml-security.ts)):**
-   - Propagated `AbortSignal` into `extractWithPdfJs` (destroying `loadingTask` on abort and checking abort between stages) and cleared partial entry maps immediately on error/abort in `openBoundedOoxmlPackage`.
+1. **Multi-MIME Provider Contract & Derived Conversion ([provider.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/provider.ts), [image-mime.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp09/image-mime.ts), [ooxml-security.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp08/ooxml-security.ts)):** Widened `imageMimeType` to `image/png | image/jpeg | image/webp | image/heic | image/heif`, verified MIME strictly from magic bytes, enforced `16 MP` / `10 MiB` limits pre-decode, preserved original assets intact when converting static `GIF`/`BMP` to separate `.derived.png` files with `DerivedImageRecord` provenance, and rejected `EMF`/`WMF`/`SVG`/`TIFF`/spoofed binaries without silent reinterpretation.
+2. **Nested PPTX Group Affine Transforms ([pptx-adapter.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp08/pptx-adapter.ts)):** Exact ECMA-376 axis-aligned composition verified on a 2-level scaled/translated group (`{"x0":0.25,"y0":0.25,"x1":0.35,"y1":0.35}`); rotated, flipped, or degenerate (`chExt <= 0`) groups omit `normalizedBbox` (`null`), preserve `slide-level` provenance and text, and record explicit coordinate limitations.
+3. **DOCX Structural Locators, Uniform Provenance & Cancellation ([docx-adapter.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp08/docx-adapter.ts), [prompt-v2.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp07/prompt-v2.ts), [pipeline.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp07/pipeline.ts), [pdfjs-extractor.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/pdfjs-extractor.ts)):** Dedicated `textbox[1..K]` counter, XML-aligned header/footer `<w:p>` indices, footnote/endnote separator exclusion, DOCX merged `headerCells`, uniform `sourceLocation` across PDF/DOCX/PPTX, non-fabricated Office prompt metadata, and cooperative `AbortSignal` cleanup.
 
 ---
 
-## B. Pending Live Validation (`EXP-09-LIVE`)
+## B. Completed Live Evaluation (`EXP-09-LIVE` Results & Reconciliation)
 
-**Zero live inference calls were executed.** `EXP-09-LIVE` is prepared, dry-run verified, and strictly gated behind explicit operator opt-in (`--mode live`, `PAPERFORGE_LIVE_MODE=true`, `PAPERFORGE_LIVE_AUTHORIZED_CREDIT_TIER=true`, `PAPERFORGE_EXP09_LIVE_AUTHORIZED=true`, and `GEMINI_API_KEY`).
+Executed manually by the project owner (`live-2026-12-04T10:47:50.828Z` → `10:48:34.297Z`) on `gemini-4-hydrogen` (`returnedModelVersion: "gemini-4-hydrogen"`) using `exp07-prompt-v2`, `exp07-response-v2`, `ThinkingLevel.LOW`, `MEDIA_RESOLUTION_HIGH`, `temperature=0`, `maxOutputTokens=2048`, `retryOptions: { attempts: 1 }`. Machine-readable artifacts: [fidelity-evaluation.json](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/outputs/exp09/fidelity-evaluation.json) and [combined-usage-summary.json](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/outputs/exp09/combined-usage-summary.json).
 
-### 1. Six-Case Authorized Synthetic Plan (`outputs/exp09/dry-run-manifest.json`)
+### 1. Case-by-Case Independent Evaluation (Verified Against Source PNGs)
 
-All six cases use **`exp07-prompt-v2`** and **`exp07-response-v2`**, `gemini-4-hydrogen`, `ThinkingLevel.LOW`, `MEDIA_RESOLUTION_HIGH`, `temperature=0`, `maxOutputTokens=2048`, `retryOptions: { attempts: 1 }`, and strictly authorized synthetic fixtures (`fixtures/exp09-reference-expectations.json`):
+> **Scope Caveat:** All six cases are controlled synthetic fixtures. A `6/6` high-fidelity result demonstrates architectural and prompt/schema soundness across PDF, DOCX, and PPTX—not universal accuracy across low-DPI photocopies or arbitrary complex diagrams.
 
-| # | Case ID | Format & Location | Approach & Granularity | Input Asset (`W×H`, bytes) | Proj. Max Tokens (In / Out / Think) | Proj. Max Cost (MYR) | Evaluation Focus |
-| :-: | :--- | :--- | :--- | :--- | :---: | ---: | :--- |
-| 1 | `exp09-case-1-pdf-diagram` | PDF p.3 (`synthetic-eval-p03-r01-embedded-image`) | `B-crop-only` (`region-crop`) | PNG `610×463` (`36,230 B`) | `4,200 / 2,048 / 2,048` | `RM0.155484` | Direct v2 vs EXP-06B v1 diagram fidelity & arrow directions |
-| 2 | `exp09-case-2-pdf-multi-visual` | PDF p.6 (`synthetic-eval-p06-fullpage`) | `A-full-page` (`full-page`, no region coords) | PNG `1275×1651` (`76,158 B`) | `8,865 / 2,048 / 2,048` | `RM0.184874` | Multi-visual 2-equation inventory (Gaussian integral + quadratic); Rule-11 regression fix & dense-page viability decision |
-| 3 | `exp09-case-3-pdf-scanned-page` | PDF p.9 (`synthetic-eval-p09-fullpage`) | `A-full-page` (`full-page`, 0 native chars) | PNG `1275×1651` (`184,282 B`) | `8,858 / 2,048 / 2,048` | `RM0.184829` | Image-only scanned exam OCR + triangle ABC geometry without inventing answers |
-| 4 | `exp09-case-4-pdf-chart` | PDF p.10 rotated (`synthetic-eval-p10-r01-embedded-image`) | `B-crop-only` (`region-crop`) | PNG `638×428` (`24,094 B`) | `4,224 / 2,048 / 2,048` | `RM0.155635` | Structured v2 `chartObservations` (`Q1..Q4` ordering) + missing y-axis scale uncertainty |
-| 5 | `exp09-case-5-docx-image` | DOCX `docx:body/p[12]/img[1]` (`rIdImg2`, `page=null`) | `B-crop-only` (`docx-structural`) | PNG `520×160` (`15,130 B`) | `4,214 / 2,048 / 2,048` | `RM0.155572` | Embedded rubric screenshot text fidelity + non-fabricated DOCX provenance |
-| 6 | `exp09-case-6-pptx-image` | PPTX Slide 2 `slide3.xml` `shapeId=4` (`rIdDiagram`, `page=null`) | `B-crop-only` (`slide-shape`) | PNG `480×320` (`7,903 B`) | `4,238 / 2,048 / 2,048` | `RM0.155723` | Reordered slide provenance + anti-hallucination trap (labels without drawn arrows) |
+| # | Case ID & Format | Outcome / Schema | Provenance & Asset Check | Fidelity Verdict | Key Visual Audit Findings |
+| :-: | :--- | :--- | :--- | :--- | :--- |
+| 1 | `exp09-case-1-pdf-diagram`<br>(PDF p.3, `B-crop-only`) | `success` / v2 valid (`STOP`) | `synthetic-eval.pdf` p.3 `region-crop`, SHA-256 verified | **Exact high fidelity** (improved over EXP-06 v1) | **6/6** labels, **6/6** components, **4/4** exact geometric relationships (`acts-perpendicular-to-incline`, `acts-parallel-up-incline`, `acts-vertically-downward`), **5/5** math expressions (fixed EXP-06B v1 `B-crop-only` omission of standalone `N`). `0` borrowed right-column facts. Minor: arrow-tail overlap on `"5"` in `"m = 5kg"` not noted (fully legible). |
+| 2 | `exp09-case-2-pdf-multi-visual`<br>(PDF p.6, `A-full-page`) | `success` / v2 valid (`STOP`) | `synthetic-eval.pdf` p.6 `full-page` (`{0,0,1,1}`), `0` fabricated region coords | **Exact high fidelity** (sparse 2-equation page) | Recovered **2/2** independent equations cleanly: Part A raster Gaussian integral (`\int_0^\infty e^{-\alpha x^2} dx = \frac{\sqrt{\pi}}{2\sqrt{\alpha}}, \mathrm{Re}(\alpha) > 0`, **fixing EXP-06B v1 Rule-11 suppression**) AND Part B vector quadratic formula (`x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}`, preserving literal `+/-` in `displayText`). **Still does NOT justify automatic dense-page escalation** (see Section C.1). |
+| 3 | `exp09-case-3-pdf-scanned-page`<br>(PDF p.9, `A-full-page`) | `success` / v2 valid (`STOP`) | `synthetic-eval.pdf` p.9 `full-page` (`{0,0,1,1}`), `0` native chars | **Exact high fidelity** (clean 150-DPI scan) | **100%** verbatim exam text incl. em-dash and mark weights (`[8 marks]`, `[6 marks]`), all 3 triangle vertices `A/B/C`, `12 cm`, `9 cm`, `60°`, `AC=null` undirected sides, and `6 horizontal ruled answer lines` without inventing answers. Clean synthetic 150-DPI typography; real low-DPI/skewed scans remain source-resolution bounded. |
+| 4 | `exp09-case-4-pdf-chart`<br>(PDF p.10 rotated, `B-crop-only`) | `success` / v2 valid (`STOP`) | `synthetic-eval.pdf` p.10 rotated `region-crop`, SHA-256 verified | **Exact high fidelity** | Validated v2 `chartObservations[0]`: `bar chart`, exact title `"Rotated Page Score Distribution"`, ticks `Q1..Q4`, exact ordering `Q2 > Q4 > Q1 > Q3`, relative height approximations (`~64%`, `~89%`, `~50%`, `~80%` vs true pixel ratios `63.6%`, `88.6%`, `50.0%`, `79.5%` — within `0.5%`!), `uncertain: true`, `4` uncertainty items, `3` explicit missing-y-axis-scale limitations, `0` invented units or legends. |
+| 5 | `exp09-case-5-docx-image`<br>(DOCX `rIdImg2`, `B-crop-only`) | `success` / v2 valid (`STOP`) | `synthetic-eval.docx`, `physicalPageNumber: null`, `docx:body/p[12]/img[1]`, `image/png` | **Exact high fidelity** | Character-for-character verbatim screenshot recovery (all 3 lines incl. em-dash and `(1 decimal place)`), verified `image/png` direct passthrough (no derived conversion needed), original asset SHA-256 preserved, **zero fabricated Word page number**. |
+| 6 | `exp09-case-6-pptx-image`<br>(PPTX Slide 2 / `slide3.xml`, `B-crop-only`) | `success` / v2 valid (`STOP`) | `synthetic-eval.pptx`, `physicalPageNumber: null`, `slideNumber: 2`, `ppt/slides/slide3.xml`, `shapeId: "4"`, `rIdDiagram` | **Exact high fidelity** (anti-hallucination trap passed) | **5/5** exact labels (`"m=5kg"` without added space), typed `N`/`F_app`/`mg` accurately as `text_label` (not vectors), reported `0` fabricated directed arrows (`comp_block resting_on comp_incline` only), explicitly noted `"No arrow shafts or arrowheads are visibly drawn..."` in `extractionLimitations`, and proved Slide 2 order is decoupled from `slide3.xml` filename. |
 
-### 2. Cost Projection, Ledger Isolation & Pre-Dispatch Guard Verification
+### 2. Reconciled Usage, Modality Token Discovery & Combined Expenditure
 
-- **EXP-09-LIVE Projected Conservative Ceiling:** `USD 0.236219` / **`RM 0.992117`** across all 6 requests (`FX = 4.20 MYR/USD`, `gemini-4-hydrogen` at `\$1.50/1M` input and `\$7.50/1M` output+thinking). Fits strictly within the **`RM 2.00`** authorization cap with **`RM 1.007883` headroom** without weakening `projectMaxRequestCost`.
-- **Guard Sensitivity Verified:** Under `ThinkingLevel.HIGH`, `projectMaxRequestCost` projects **`RM 3.7016`** (`> RM 2.00`) and refuses execution pre-dispatch rather than weakening the guard.
-- **Separate Ledger & Program Spend Aggregation:**
-  - Historical EXP-06 ledger (`outputs/exp06/usage-ledger.json`): read-only, untouched (`12/12` calls, `47,512` tokens, **`RM 0.621633`**).
-  - EXP-09 dedicated ledger (`outputs/exp09/usage-ledger-exp09.json`): records pre-dispatch `potentially-chargeable-unknown-usage` reserves before network I/O, overwrites with measured usage (`promptTokensDetails` & `candidatesTokensDetails` captured when returned by SDK, `null` otherwise), and emits `combinedProgramSpend`.
-  - **Combined Worst-Case Program Expenditure (EXP-06 actual + EXP-09 ceiling):** **`RM 1.613750`** (expected actual combined spend `~RM 0.95–1.10`, well inside the project's `RM 35.00` monthly cap).
-- **Operational Safeguards Preserved:** Dedicated lockfile (`outputs/exp09/live-run-exp09.lock`), isolated v2 live cache (`outputs/exp09/cache-live/` rejecting v1 and mock entries), secret redaction (`sanitizeSecrets`), and non-inference `models.list()` logged separately from the 6-request budget.
-- **Multi-Visual Escalation Gate (Case 2):** If Case 2 (`exp09-case-2-pdf-multi-visual`) misses required symbols/structure from either the Gaussian integral or the quadratic formula in a single full-page response, targeted crops (`B-crop-only`) MUST remain the mandatory production default with automatic dense-page escalation disabled.
+Independent programmatic reconciliation confirmed **`0` mismatches** across `outputs/exp09/live-results.json`, `outputs/exp09/usage-ledger-exp09.json`, `outputs/exp09/dry-run-manifest.json`, and on-disk PNG SHA-256 hashes (`input + output + thinking === total` and `TEXT + IMAGE === input` for all 6/6 calls).
 
-### 3. Manual Operator Execution Commands (PowerShell)
+| Case | Image (`W×H`) | `TEXT` In | `IMAGE` In | Total In | Output | Thinking | Total | Latency (`ms`) | Proj. Max (`MYR`) | Est. Actual (`MYR`) |
+| :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 — PDF Diagram (Crop) | `610×463` | `2,305` | **`1,102`** | `3,407` | `993` | `525` | `4,925` | `10,007.54` | `RM0.155484` | `RM0.069281` |
+| 2 — PDF Multi-Visual (Full) | `1275×1651` | `2,281` | **`1,102`** | `3,383` | `448` | `566` | `4,397` | `5,737.16` | `RM0.184874` | `RM0.053254` |
+| 3 — PDF Scanned (Full) | `1275×1651` | `2,278` | **`1,102`** | `3,380` | `1,042` | `646` | `5,068` | `11,196.48` | `RM0.184829` | `RM0.074466` |
+| 4 — PDF Chart (Crop) | `638×428` | `2,318` | **`1,080`** | `3,398` | `516` | `435` | `4,349` | `5,774.22` | `RM0.155635` | `RM0.051364` |
+| 5 — DOCX Screenshot | `520×160` | `2,297` | **`1,080`** | `3,377` | `158` | `307` | `3,842` | `4,281.49` | `RM0.155572` | `RM0.035923` |
+| 6 — PPTX Diagram | `480×320` | `2,343` | **`1,080`** | `3,423` | `562` | `519` | `4,504` | `6,158.30` | `RM0.155723` | `RM0.055616` |
+| **EXP-09-LIVE Total (`6/6`)** | — | **`13,822`** | **`6,546`** | **`20,368`** | **`3,719`** | **`2,998`** | **`27,085`** | **`43,155.19` (`7,192.53` mean)** | **`RM0.992117`** | **`RM0.339904`** |
 
-Run only when ready to authorize up to 6 live Gemini API requests (`<= RM 2.00` ceiling):
+- **Non-Inference Network Operations:** `1` separate `models.list()` check (`273.68 ms`, `28` listed models, verified `gemini-4-hydrogen` present; excluded from the 6-request inference cap).
+- **Cache Hits / Failures / Unknown-Usage Reserves:** `0` cache hits, `0` failures, `0` potentially chargeable unknown-usage calls (`RM0.00` reserve).
+- **Modality Discovery (Resolves EXP-06B Anomaly):** Direct `usageMetadata.promptTokensDetails` capture proves that under `MEDIA_RESOLUTION_HIGH`, `gemini-4-hydrogen` consumes **`1,080–1,102` IMAGE tokens** regardless of image area across a **`25.3×` pixel span** (`83,200 px²` DOCX screenshot → `1,080` vs. `2,105,025 px²` full PDF page → `1,102`). Output (`34.47%`) + thinking (`27.78%`) account for **`62.25%`** of cost; image input accounts for only **`12.13%`**, and v2 text prompt/schema accounts for **`25.62%`**.
+- **Projected vs. Estimated Actual vs. Provider Billing:**
+  - Conservative pre-dispatch projected ceiling: `USD 0.236219` / **`RM 0.992117`** (`2.92×` actual estimated cost; safely bounded).
+  - Estimated actual expenditure from `usageMetadata`: `USD 0.080929` (entry sum; aggregate token recalculation `USD 0.080930`, `\$0.000001` rounding delta) / **`RM 0.339904`** (`34.26%` of projected ceiling, `17.0%` of `RM 2.00` cap).
+  - *Billing disclaimer:* Estimated figures use published `\$1.50/\$7.50` per 1M rates and conservative `4.20 MYR/USD`; final Google Cloud invoice charges may differ slightly due to FX settlement or credit application.
+
+#### Combined Laboratory Expenditure (Read-Only Aggregation — Neither Ledger Modified)
+
+| Experiment | Model / Prompt | Requests (Succ/Att) | Non-Inf Ops | Input Tokens | Output Tokens | Thinking Tokens | Total Tokens | Mean Latency | Est. Cost (USD) | Est. Cost (MYR) |
+| :--- | :--- | :---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **EXP-06** (`usage-ledger.json`, untouched) | `gemini-4-hydrogen` / v1 | `12 / 12` | `1` | `34,722` | `7,179` | `5,611` | `47,512` | `6,462.70 ms` | `\$0.148009` | `RM0.621633` |
+| **EXP-09-LIVE** (`usage-ledger-exp09.json`, untouched) | `gemini-4-hydrogen` / v2 | `6 / 6` | `1` | `20,368` | `3,719` | `2,998` | `27,085` | `7,192.53 ms` | `\$0.080929` | `RM0.339904` |
+| **Combined Lab Program Total** | `gemini-4-hydrogen` | **`18 / 18`** | **`2`** | **`55,090`** | **`10,898`** | **`8,609`** | **`74,597`** | **`6,705.98 ms`** | **`\$0.228938`** | **`RM0.961537`** |
+
+Combined laboratory expenditure (`RM0.961537`) represents **`2.75%`** of the project's `RM35.00` monthly cap (`0` quota or billing errors across all 18 live calls).
+
+---
+
+## C. Final Architectural Conclusions (Demonstrated vs. Recommended)
+
+### 1. Demonstrated Behavior vs. Architectural Recommendations
+
+| Decision Area | Demonstrated Behavior (EXP-05 – EXP-09) | Recommended Production Policy |
+| :--- | :--- | :--- |
+| **Default isolated-visual extraction** | `B-crop-only` achieved exact fidelity on isolated PDF diagrams, rotated charts, DOCX screenshots, and PPTX diagrams with exact asset/region linkage and `0` cross-column text contamination. | **Use `B-crop-only` as mandatory default** for all localized PDF visual regions and Office embedded raster assets. |
+| **Full-page fallback strategy** | `A-full-page` with v2 cleanly extracted a zero-native-text scanned exam page (Case 3) and a sparse 2-equation page (Case 2) without fabricating region coordinates (`1,102` IMAGE tokens). | **Use `A-full-page` strictly for image-only scanned PDF pages, unsupported PDF vector operators (`shadingFill`, etc.), and explicit educator/manual fallback**, with `coordinateGranularity: "full-page"`. |
+| **Automatic dense-page escalation** | Case 2 succeeded on 2 sparse high-contrast equations, **not** heterogeneous multi-diagram pages; single flat v2 schema has no per-object region IDs or crop bounding boxes. | **Keep automatic dense-page escalation DISABLED in V1.** Preserving per-region crops is essential for unambiguous diagram component separation and Module 1/3 figure reuse. |
+| **Prompt & schema (`exp07-prompt-v2` / `v2`)** | `6/6` schema-valid, fixed EXP-06B Rule-11 suppression (Case 2), improved diagram completeness (Case 1), validated `chartObservations` + missing-scale uncertainty (Case 4), and passed the arrow anti-hallucination trap (Case 6). | **Adopt `exp07-prompt-v2` and `exp07-response-v2` as the V1 production extraction contract.** |
+| **Native text & AI normalization** | Native text remained authoritative across all runs; conservative page-scoped deduplication removes exact standalone duplicates while retaining short visual labels (`N`, `mg`) and formulas; auxiliary Office parts stay separated. | **Preserve native text authoritatively (`isNativeAuthoritative`), store AI blocks as additive linked observations, run conservative per-page dedup only, and isolate `auxiliaryBlocks` (opt-in toggle for speaker notes).** |
+| **Original visual asset preservation** | Content-addressed SHA-256 assets linked cleanly across all 3 formats; static GIF/BMP conversion kept original bytes/hashes untouched alongside separate `DerivedImageRecord`. | **Always persist immutable original uploaded files and extracted visual assets by SHA-256; store any converted PNG as a separate derived artifact linked to the original.** |
+| **Supported Office image formats** | Direct verified passthrough (`PNG`, `JPEG`, `WebP`, `HEIC`, `HEIF`), safe derived static PNG (`GIF`, `BMP`), strict rejection (`EMF`, `WMF`, `SVG`, `TIFF`, spoofed/oversized). | **Adopt magic-byte verified 3-tier MIME policy (direct passthrough / safe derived static PNG / explicit unresolved rejection with PDF-export fallback).** |
+| **Educator-facing warnings** | Unresolved SmartArt, OLE, EMF/WMF/SVG/TIFF, floating text boxes, rotated/flipped PPTX groups, editable vector flowcharts, low-DPI scans, and partial provider failures map deterministically to `partial` / `unusable` states. | **Surface concise, actionable warnings recommending "Export to PDF" whenever unrendered OOXML visuals or encrypted/legacy files are detected.** |
+
+---
+
+## D. Remaining Production Limitations
+
+1. **Ubuntu Linux Compatibility Not Yet Executed:** `wsl -l -q` returned `Wsl/E_ACCESSDENIED` on this Windows host (WSL not installed). Ubuntu 24.04 CI smoke testing of `@napi-rs/canvas@1.2.1` native binary loading and `pdfjs-dist@6.5.438` `cmaps`/`standard_fonts` remains mandatory before production merge (exact commands in [production-handoff.md](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/production-handoff.md)).
+2. **Real Academic Office Fixtures Not Yet Evaluated:** No real educator `.docx`/`.pptx` files were provided in `fixtures/`. A 5-document validation checklist is included in [production-handoff.md](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/production-handoff.md) for local verification prior to general rollout.
+3. **Hard CPU Deadline Enforcement Requires Worker Termination:** Cooperative `AbortSignal` cancels between PDF pages and 64 KB ZIP chunks, but synchronous XML DOM parsing, single-chunk inflate, and PDF.js/canvas page rasterization require isolated `worker_threads` termination (`worker.terminate()`) to enforce hard wall-clock deadlines.
+4. **Low-DPI/Noisy Physical Scans & Non-Rendered OOXML Visuals:** Real noisy scans remain source-resolution bounded; SmartArt, OLE, EMF/WMF, rotated/flipped PPTX groups, and editable vector diagrams intentionally rely on educator PDF-export fallback in V1.
+
+---
+
+## E. Production Handoff & Required Canonical Contract Decisions
+
+The complete production handoff inventory, adapt-vs-copy module map, provisional unified safety/processing limits, persistence/worker/Hono design, and incremental 6-phase implementation sequence have been consolidated into the standalone handoff document: **[production-handoff.md](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/production-handoff.md)**.
+
+**Open DEC-002 Approval Items (Not Approved Here):**
+1. Canonical `SourceLocation` union (`pdf` | `docx` | `pptx`) and nullable `physicalPageNumber` in shared PaperForge Zod contracts.
+2. Default inclusion policy for `auxiliaryBlocks` (headers/footers/comments/footnotes/speaker notes).
+3. Ratification of V1 `B-crop-only` default + disabled automatic dense-page escalation + PDF-export educator fallback (deferring LibreOffice).
+4. Approval of provisional production safety/concurrency/spend limits (`25 MiB`, `100` pages / `150` slides, `20` vision calls/doc, `2` native workers/host, `60 s` hard worker timeout).
+5. Sign-off criteria for Ubuntu 24.04 CI smoke check and 5-file real Office spot-check prior to production PR merge.
+
+---
+
+## F. Commands Executed and Files Modified (EXP-09 & EXP-09C)
+
+### Commands Executed in EXP-09C (Zero External API Calls)
 
 ```powershell
-# 1. Inspect the pre-generated dry-run manifest & projections first (0 API calls)
-pnpm run exp09:dry-run
-
-# 2. Authorize and execute EXP-09-LIVE sequentially (separate ledger: outputs/exp09/usage-ledger-exp09.json)
-$env:GEMINI_API_KEY = "<YOUR_PROJECT_API_KEY>"
-$env:PAPERFORGE_GEMINI_MODEL = "gemini-4-hydrogen"
-$env:PAPERFORGE_LIVE_MODE = "true"
-$env:PAPERFORGE_LIVE_AUTHORIZED_CREDIT_TIER = "true"
-$env:PAPERFORGE_EXP09_LIVE_AUTHORIZED = "true"
-$env:PAPERFORGE_EXP09_MAX_LIVE_REQUESTS = "6"
-$env:PAPERFORGE_EXP09_MAX_ESTIMATED_SPEND_MYR = "2.00"
-$env:PAPERFORGE_USD_TO_MYR_RATE = "4.20"
-
-pnpm run exp09:live
-
-# 3. Clear temporary shell credentials after execution
-Remove-Item Env:GEMINI_API_KEY, Env:PAPERFORGE_EXP09_LIVE_AUTHORIZED, Env:PAPERFORGE_LIVE_MODE -ErrorAction SilentlyContinue
+# Read-only programmatic reconciliation of live-results.json, usage-ledger-exp09.json,
+# dry-run-manifest.json, on-disk input PNG SHA-256 hashes, and untouched EXP-06 ledger
+node -e "..."   # Verified 0 mismatches across all 6 EXP-09 entries and 18 combined calls
 ```
 
----
-
-## C. Remaining Production Limitations
-
-1. **Ubuntu Linux Compatibility Not Yet Executed (Section 13):**
-   - Checked host availability via `wsl -l -q` → returned `Wsl/E_ACCESSDENIED`. Per workspace rules, WSL was not installed or reconfigured. Linux compatibility is therefore **NOT claimed as tested**.
-   - **Required Ubuntu 24.04 CI Smoke Verification (before production rollout):**
-     ```bash
-     node -v && pnpm -v
-     pnpm install --frozen-lockfile
-     pnpm run typecheck && pnpm run build
-     pnpm run generate:synthetic
-     pnpm run exp08:generate-fixtures
-     node dist/run-pdfjs.js --file fixtures/synthetic-eval.pdf
-     pnpm run exp06:test-reliability
-     pnpm run exp07:test
-     pnpm run exp08:test
-     pnpm run exp09:test
-     ```
-     Specifically verify `@napi-rs/canvas@1.2.1` prebuilt `linux-x64-gnu` native binary loading, `pdfjs-dist@6.5.438` `cmaps`/`standard_fonts` path resolution, and headless PNG/JPEG/WebP/GIF rendering on Ubuntu 24.04 without system X11/font regressions.
-2. **Real-World Academic DOCX/PPTX Fixtures Not Yet Evaluated (Section 14):**
-   - `fixtures/` currently contains only private PDFs and synthetic `.docx`/`.pptx` fixtures; no real academic `.docx`/`.pptx` files were provided.
-   - **Recommended Real-Office Validation Checklist (for project owner local testing, never upload externally):**
-     1. *Word exam paper (5–15 pages):* multi-level numbering (`1(a)(i)`), OMML equations, merged rubric table, headers/footers, and embedded figures.
-     2. *Word document with legacy artifacts:* floating text boxes, tracked changes (`w:del`/`w:ins`), footnotes, and EMF/MathType OLE equations.
-     3. *PowerPoint STEM lecture deck (20–40 slides):* reordered slides, custom theme master/layout boilerplate, repeated university logo, speaker notes, and embedded JPEG/PNG diagrams.
-     4. *PowerPoint diagram-heavy deck:* native XML charts (both cached and Excel-linked), nested/rotated grouped shapes, SmartArt diagrams, and editable connector flowcharts.
-     5. *Edge-case Office files:* password-protected `.docx`/`.pptx`, legacy `.doc`/`.ppt`, and an oversized image slide (`> 10 MiB` or `> 16 MP`).
-3. **Hard Deadline Enforcement Requires External Worker Termination (Section 7):**
-   - Cooperative `AbortSignal` checks cleanly interrupt **between** PDF pages, **between** 64 KB ZIP stream chunks, and **during** async network calls (`fetch` / SDK `abortSignal`).
-   - However, synchronous single-threaded CPU work in Node.js—specifically `@xmldom/xmldom` `parseFromString` on deeply nested XML, a single synchronous `fflate` DEFLATE inflate chunk, or an individual synchronous `@napi-rs/canvas` / PDF.js page paint loop—**cannot** be preempted by an in-process `AbortSignal`. Production MUST execute native document extraction inside a dedicated `worker_threads` worker (or isolated child process) with a supervisor timer calling `worker.terminate()` to enforce hard wall-clock deadlines and guarantee memory reclamation.
-4. **Intentional Non-Rendered Office Visuals:** SmartArt, OLE objects, EMF/WMF/SVG/TIFF graphics, floating Word layout anchors, rotated/flipped PPTX group geometry, uncached externally linked charts, and pixel rendering of editable PowerPoint vector diagrams remain unsupported natively and rely on explicit `unresolved-visual` notices guiding educators to **Export to PDF**.
-
----
-
-## D. Recommended Architecture, Unified Safety Policy & Production Handoff Inventory
-
-### 1. Recommended Unified Production Safety & Processing Limits (Provisional — Pending DEC-002 Approval)
-
-> **Status:** Recommended engineering defaults aligned to PaperForge's Node.js 24 TypeScript modular monolith + SQLite architecture. These are **NOT** yet approved production settings.
-
-| Limit Category | Recommended Policy | Enforcement Layer | Cancellation / Termination Requirement |
-| :--- | :--- | :--- | :--- |
-| **Max uploaded file size** | `25 MiB` (configurable up to `50 MiB` for large decks) | Hono streaming upload + pre-open `stat` | Abort HTTP upload stream before disk commit |
-| **Max document pages / slides** | `100` PDF pages / `150` PPTX slides | Adapter post-header guard | Fail fast before per-page rendering |
-| **Max ZIP entries (OOXML)** | `2,000` entries | Streaming `fflate.Unzip` `onfile` | Cooperative throw + `entries.clear()` |
-| **Max total actual inflated bytes** | `100 MiB` | Streaming `fflate.Unzip` `ondata` (actual inflated bytes) | Cooperative throw + `entries.clear()` |
-| **Max per-entry inflated bytes** | `25 MiB` (XML parts capped at `15 MiB`) | Streaming `fflate.Unzip` `ondata` + `parseSafeXml` | Cooperative throw; XML DOM requires **worker termination** for pathological nesting |
-| **Max image pixels & encoded bytes** | `16,000,000` px (`4000×4000`) & `10 MiB` | Magic-byte header inspect before decode/canvas alloc | Reject pre-decode; canvas render needs **worker termination** if stalled |
-| **Max extracted characters & segments** | `500,000` chars / `10,000` content blocks per source | Post-adapter normalization accumulator | Cap deterministically with `partial` truncation warning |
-| **Max visual AI requests / document** | `20` default (`30` hard ceiling; `0` in native-only) | `RequestBudgetGuard` sequential pre-dispatch | Cooperative abort + partial result preservation |
-| **Extraction deadlines** | Native worker: `60 s` hard wall-clock; Vision call: `45 s` / request, `5 min` doc total | Supervisor timer + per-call `AbortController` | **External `worker.terminate()`** for native worker; `AbortSignal` for Gemini HTTP |
-| **Concurrent extraction limits** | `2` concurrent native workers / host (`1` per educator); `1` sequential vision stream / document (`<= 4` global) | Bounded in-process queue + SQLite job lease | Prevents RSS spikes (`~300 MB/PDF worker`) and API burst 429s |
-
-### 2. Concise Production Handoff Inventory (Section 15)
-
-1. **Selected Production Dependencies:**
-   - `pdfjs-dist@6.5.438` (Apache-2.0) — Native PDF text, operator-list, and page geometry extraction.
-   - `@napi-rs/canvas@1.2.1` (MIT) — Cross-platform Skia canvas for PDF rendering/crops and safe static GIF/BMP → PNG transcoding (zero system Cairo/Pango build dependencies).
-   - `fflate@0.8.3` (MIT) — Zero-dependency streaming ZIP/DEFLATE with CVE-2026-45820 patched.
-   - `@xmldom/xmldom@0.9.12` (MIT) — Zero-dependency strict W3C XML DOM with CVE-2026-83609/83612/83618 patched.
-   - `@google/genai@3.7.0` (Apache-2.0) — Official Gemini SDK (`gemini-4-hydrogen`, `ThinkingLevel.LOW`, `MEDIA_RESOLUTION_HIGH`, `retryOptions: { attempts: 1 }`).
-   - `zod@4.6.7` (MIT) — Strict response schema validation and JSON Schema generation.
-2. **Experimental Modules Suitable for Clean Adaptation (Not Wholesale Merge):**
-   - `src/geometry.ts` + `src/region-detector.ts` + `src/pdfjs-extractor.ts` → `PdfIngestionAdapter` (remove laboratory overlay image writing).
-   - `src/exp08/ooxml-security.ts` + `src/exp08/docx-adapter.ts` + `src/exp08/pptx-adapter.ts` → `OoxmlSecurityCore`, `DocxIngestionAdapter`, `PptxIngestionAdapter`.
-   - `src/exp09/image-mime.ts` → `ProviderImageNormalizer`.
-   - `src/exp07/dedup.ts` + `src/exp07/prompt-v2.ts` + `src/exp07/schema.ts` (v2 payload validation) → `VisualExtractionNormalizer`.
-   - `src/exp06/gemini-provider.ts` + `src/exp06/pricing.ts` + `src/exp06/budget.ts` (adapted from JSON ledger to SQLite usage accounting).
-3. **Essential Regression Fixtures to Carry Forward:**
-   - Tracked ground-truth JSON specifications (`fixtures/synthetic-eval.expected.json`, `fixtures/exp08-docx-expected.json`, `fixtures/exp08-pptx-expected.json`, `fixtures/exp09-reference-expectations.json`) and deterministic fixture generators (`src/generate-synthetic.ts`, `src/exp08/generate-office-fixtures.ts`) invoked in test setup—never committing binary PDFs/Office files or private educator exams.
-4. **Reusable Test Scenarios:**
-   - All 13 OOXML security controls (`src/exp08/test-office.ts`), MIME/derived-PNG + nested/rotated PPTX + DOCX locator checks (`src/exp09/test-acceptance.ts`), conservative dedup + replay/provider failure isolation + blank-page/scan routing (`src/exp07/test-pipeline.ts`), and pre-dispatch budget/spend/injection/schema-rejection tests (`src/exp06/test-reliability.ts`).
-5. **Security Safeguards Required in Production:**
-   - Magic-byte container & image verification; streaming actual inflated-byte bounds; Zip-Slip & duplicate-entry rejection; DTD/XXE & external `.rels` blocking; OLE2 encrypted/legacy binary rejection; app-controlled asset filenames; untrusted native-context XML delimiting + prompt-injection canary validation; `sanitizeSecrets` across logs/errors; zero hidden SDK retries.
-6. **Laboratory Utilities That MUST Remain Outside Production:**
-   - `python/` (PyMuPDF & Docling benchmarks), `src/aggregate-metrics.ts`, `src/run-pdfjs.ts`, `src/exp06/run-exp06.ts`, `src/exp07/run-corpus.ts`, `src/exp07/replay-provider.ts`, `src/exp09/run-exp09.ts`, file-based JSON caches/lockfiles/ledgers (`outputs/`), and mock providers (test-only dev harness).
-7. **Required `SourceDocument` Contract Amendments:**
-   - Add discriminated `SourceLocation` union (`pdf` | `docx` | `pptx`), make `physicalPageNumber` / `physicalPageCount` nullable for DOCX/PPTX, add `auxiliaryBlocks` (headers/footers/comments/footnotes/speaker notes), add `headerCells` on merged tables, add `chartObservations` (`v2`), and add explicit `unresolved-visual` + `derivedImage` asset metadata.
-8. **Required Asset & Provenance Persistence Design (SQLite + Local Blob Store):**
-   - Immutable `source_snapshots` table (document SHA-256, detected MIME, `extractionStatus`, status reasons, JSON snapshot), `source_visual_assets` table (content-addressed `asset_sha256`, `original_mime`, optional `derived_png_sha256` + transformation metadata, `source_location_json`), and `ai_usage_ledger` table (transactional pre-dispatch reserve + actual `usageMetadata` + modality counts) replacing local JSON files.
-9. **Required HTTP Upload Integration (Hono):**
-   - Stream multipart uploads with hard byte cap (`25 MiB`), compute SHA-256 while writing to temp quarantine, sniff magic bytes before enqueueing an async ingestion job (`202 Accepted` + job polling/SSE), never blocking HTTP request threads on PDF/Office extraction or Gemini latency.
-10. **Required Extraction Worker & Cancellation Design:**
-    - Run native PDF/DOCX/PPTX adapters inside a bounded `worker_threads` pool (`maxWorkers = 2`) with a hard `60 s` supervisor kill (`worker.terminate()`) + temp-file cleanup on exit, returning structured blocks and asset paths to the main process, which then runs sequential bounded Gemini extraction via `AbortController`.
-11. **Outstanding Platform Verification:**
-    - Ubuntu 24.04 CI smoke run (Section C.1) and real-world academic DOCX/PPTX spot-check (Section C.2).
-
----
-
-## E. Required Canonical Contract Decisions (Open for DEC-002 Approval)
-
-This laboratory milestone does **not** approve `DEC-002`. Before production coding starts, the project owner should explicitly decide:
-
-1. **Canonical `SourceLocation` & Nullable Page Numbers:** Confirm discriminated `SourceLocation` (`pdf` / `docx` / `pptx`) and `physicalPageNumber: number | null` inside PaperForge's shared Zod contracts.
-2. **Auxiliary Content Policy:** Confirm whether `auxiliaryBlocks` (DOCX headers/footers/comments/footnotes, PPTX speaker notes) are excluded from default Module 1/2/4 generation prompts with an opt-in educator toggle for speaker notes.
-3. **Dense-Page Routing Default (Pending `EXP-09-LIVE` Case 2):** Confirm `B-crop-only` remains the sole default localized visual strategy unless `EXP-09-LIVE` Case 2 demonstrates lossless multi-object full-page recovery.
-4. **Educator Fallback UX for Unrendered Office Visuals:** Confirm V1 relies strictly on actionable **"Export to PDF"** educator warnings for SmartArt, OLE, EMF/WMF, and editable vector slides, deferring headless LibreOffice conversion to a future milestone.
-5. **Production Spend & Rate-Limit Ceilings:** Ratify or adjust the provisional limits in Section D.1 (`25 MiB` file cap, `100` pages / `150` slides, `20` visual calls/doc, monthly/per-user AI cost ceilings).
-6. **Real-Office & Ubuntu Gate:** Decide whether to execute `EXP-09-LIVE`, Ubuntu 24.04 CI smoke check, and 5-file real Office spot-check strictly before merging the first production ingestion PR.
-
----
-
-## F. Proposed Production Implementation Sequence
-
-1. **Phase 1 — Canonical Contracts & Persistence Schema:** Amend PaperForge shared Zod `SourceDocument` contracts (`SourceLocation`, `auxiliaryBlocks`, `chartObservations`, `DerivedImageRecord`, `unresolved-visual`) and add SQLite migrations for immutable snapshots, visual assets, and transactional AI usage ledger.
-2. **Phase 2 — Extraction Worker Pool & Security Core:** Port `OoxmlSecurityCore`, `ProviderImageNormalizer`, and magic-byte container dispatch into a `worker_threads` runner with hard wall-clock `worker.terminate()` supervision and Ubuntu 24.04 CI checks.
-3. **Phase 3 — Native Adapters (PDF, DOCX, PPTX):** Port `PdfIngestionAdapter` (PDF.js + `@napi-rs/canvas` + region detector), `DocxIngestionAdapter`, and `PptxIngestionAdapter`, verifying `native-only` end-to-end with zero AI calls.
-4. **Phase 4 — Multimodal Extraction Service:** Port `GeminiExtractionProvider` (`exp07-prompt-v2`, `exp07-response-v2`, widened raster MIME support, conservative dedup, SQLite transactional pre-dispatch spend guard, zero hidden retries).
-5. **Phase 5 — Hono Upload & Async Job Pipeline:** Wire streaming multipart upload (`25 MiB` cap), magic-byte validation, async job queue, cancellation endpoint, and content-addressed asset serving.
-6. **Phase 6 — Educator Review UI & Telemetry:** Surface `ready | partial | unusable` badges, inline unresolved-visual cards with **"Export to PDF"** guidance, auxiliary-content opt-in toggle, and real-world latency/token telemetry.
-
----
-
-## G. Commands Executed and Files Modified
-
-### Key Commands Executed
-
-```powershell
-# Baseline, fixture, and Linux availability checks
-git status -s; git log --oneline -n 6; Get-ChildItem -Name fixtures
-wsl -l -q   # Returned Wsl/E_ACCESSDENIED (Linux unavailable; not installed)
-
-# Build and full local verification (0 external API calls)
-pnpm run typecheck
-pnpm run build
-node dist/exp09/test-acceptance.js
-node dist/exp08/test-office.js
-node dist/exp06/test-reliability.js
-node dist/exp07/test-pipeline.js
-node dist/exp09/run-exp09.js --mode dry-run
-
-# Native-only and mock-hybrid CLI smoke tests across all 3 formats
-node dist/exp07/cli.js --file fixtures/synthetic-eval.pdf --mode native-only --out outputs/exp09/smoke
-node dist/exp07/cli.js --file fixtures/synthetic-eval.pdf --mode mock-hybrid --out outputs/exp09/smoke
-node dist/exp07/cli.js --file fixtures/synthetic-eval.docx --mode native-only --out outputs/exp09/smoke
-node dist/exp07/cli.js --file fixtures/synthetic-eval.docx --mode mock-hybrid --out outputs/exp09/smoke
-node dist/exp07/cli.js --file fixtures/synthetic-eval.pptx --mode native-only --out outputs/exp09/smoke
-node dist/exp07/cli.js --file fixtures/synthetic-eval.pptx --mode mock-hybrid --out outputs/exp09/smoke
-```
-
-### Files Added and Modified
+### Deliverables Produced / Updated in EXP-09C
 
 - **Added (Tracked):**
-  - [src/exp09/image-mime.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp09/image-mime.ts) — Magic-byte MIME verification, Gemini compatibility check, and provenance-preserving static GIF/BMP → derived PNG conversion.
-  - [src/exp09/exp09-config.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp09/exp09-config.ts) — `EXP-09-LIVE` authorization gate (`<= 6` reqs, `<= RM2.00`), read-only historical EXP-06 ledger aggregation, and isolated v2 cache.
-  - [src/exp09/run-exp09.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp09/run-exp09.ts) — Six-case `EXP-09-LIVE` dry-run, mock, and gated live runner with v2 prompt/schema evaluation and modality usage capture.
-  - [src/exp09/test-acceptance.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp09/test-acceptance.ts) — EXP-09 acceptance test suite (`7/7` passed, `fetchCalls=0`).
-  - [fixtures/exp09-reference-expectations.json](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/fixtures/exp09-reference-expectations.json) — Independently specified 6-case synthetic expectations (incl. Case 2 multi-visual inventory).
-  - [experiment-09-report.md](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/experiment-09-report.md) — This acceptance & production handoff report.
-- **Modified (Tracked):**
-  - [src/exp06/provider.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/provider.ts) — Widened `imageMimeType` to `SupportedGeminiImageMime` (`png | jpeg | webp | heic | heif`).
-  - [src/exp07/schema.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp07/schema.ts) — Added optional `DerivedImageRecord` on `VisualAssetRecord`.
-  - [src/exp07/prompt-v2.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp07/prompt-v2.ts) — Format-honest `sourceLocation` metadata in v2 user prompts (zero fabricated page numbers for DOCX/PPTX).
-  - [src/exp07/pipeline.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp07/pipeline.ts) — Uniform `sourceLocation` on PDF blocks/assets + `AbortSignal` propagation to `extractWithPdfJs`.
-  - [src/pdfjs-extractor.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/pdfjs-extractor.ts) — Added cooperative `abortSignal` support & `loadingTask.destroy()` cleanup.
-  - [src/exp08/ooxml-security.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp08/ooxml-security.ts) — Added WebP `VP8`/`VP8L` dimension parsing, `HEIC`/`HEIF` magic detection, and `entries.clear()` cleanup on abort/error.
-  - [src/exp08/pptx-adapter.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp08/pptx-adapter.ts) — Exact nested `<p:grpSp>` affine transform composition + safe `slide-level` fallback for rotated/flipped/degenerate transforms.
-  - [src/exp08/docx-adapter.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp08/docx-adapter.ts) — Dedicated `textbox[1..K]` counter, XML-aligned header/footer `<w:p>` indices, footnote/endnote separator exclusion.
-  - [src/exp08/office-pipeline.ts](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp08/office-pipeline.ts) — Wired `validateAndPrepareProviderImage`, derived PNG recording, DOCX merged `headerCells`, and format-honest prompts.
-  - [package.json](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/package.json) & [README.md](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/README.md) — Added `exp09:*` scripts and EXP-09 handoff documentation.
-- **Generated Locally (Gitignored):** `outputs/exp09/dry-run-manifest.json`, `outputs/exp09/mock-results.json`, `outputs/exp09/acceptance-test-results.json`, `outputs/exp09/inputs/**`, `outputs/exp09/smoke/**`, `tmp/exp09-tests/**`.
+  - [production-handoff.md](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/production-handoff.md) — DEC-002 production architecture & implementation handoff inventory.
+- **Updated (Tracked):**
+  - [experiment-09-report.md](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/experiment-09-report.md) — Finalized with actual EXP-09-LIVE evaluation, modality token discovery, combined spend reconciliation, and closure conclusions.
+  - [README.md](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/README.md) — Linked `production-handoff.md` and EXP-09C closure artifacts.
+- **Generated Locally (Gitignored):**
+  - [outputs/exp09/fidelity-evaluation.json](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/outputs/exp09/fidelity-evaluation.json) — Machine-readable 6-case forensic fidelity evaluation.
+  - [outputs/exp09/combined-usage-summary.json](file:///c:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/outputs/exp09/combined-usage-summary.json) — Reconciled EXP-09 usage + read-only EXP-06/EXP-09 combined program spend summary.

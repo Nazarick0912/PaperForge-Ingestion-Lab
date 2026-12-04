@@ -22,7 +22,8 @@ Reproducible technical laboratory investigating **local native PDF, DOCX, and PP
 - `experiment-06-report.md` — Full EXP-06 / EXP-06B targeted Gemini API, live results & post-inference evaluation report.
 - `experiment-07-report.md` — Full EXP-07 combined hybrid PDF ingestion prototype report (Sections A–L).
 - `experiment-08-report.md` — Full EXP-08 native DOCX & PPTX ingestion adapters report (Sections A–L).
-- `experiment-09-report.md` — Final EXP-09 acceptance, `EXP-09-LIVE` preparation & production handoff inventory (Sections A–G).
+- `experiment-09-report.md` — Final EXP-09 / EXP-09C acceptance, live evaluation (`6/6` passed, `RM0.339904`), usage reconciliation & laboratory closure report.
+- `production-handoff.md` — Standalone `DEC-002` production architecture, contract amendments, persistence/worker design & incremental implementation handoff.
 
 ## Reproduction Steps
 
