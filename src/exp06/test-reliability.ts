@@ -3,6 +3,7 @@ import path from "node:path";
 import { RequestBudgetGuard } from "./budget.js";
 import { LocalExtractionCache } from "./cache.js";
 import { checkLiveEligibility, loadExp06Config } from "./config.js";
+import { PersistentUsageLedger } from "./ledger.js";
 import { MockExtractionProvider } from "./mock-provider.js";
 import {
   executeExtractionJob,
@@ -11,6 +12,7 @@ import {
 
 const OUT_DIR = path.resolve("outputs/exp06");
 const CACHE_TEST_DIR = path.resolve("tmp/exp06-reliability-cache");
+const LEDGER_TEST_PATH = path.resolve("tmp/exp06-reliability-ledger.json");
 const SAMPLE_CROP = path.resolve(
   "outputs/pdfjs/synthetic-eval/crops/synthetic-eval-p03-r01-embedded-image.png"
 );
@@ -82,7 +84,7 @@ async function main(): Promise<void> {
         mode: "live",
         env: {
           PAPERFORGE_LIVE_MODE: "true",
-          PAPERFORGE_LIVE_AUTHORIZED_FREE_TIER: "true",
+          PAPERFORGE_LIVE_AUTHORIZED_CREDIT_TIER: "true",
         },
       });
       const elig = checkLiveEligibility(cfg);
@@ -360,6 +362,121 @@ async function main(): Promise<void> {
       assert(goodProvider.callCount === 2, `Expected 2 provider calls (1 initial + 1 bypass), got ${goodProvider.callCount}`);
       assert(b1.getSummary().attemptedRequests === 2, "Budget must count 2 inferences, not cache hit");
       return "Verified unvalidated results are never cached, cache hits avoid inference & budget use, and bypass forces fresh call";
+    })
+  );
+
+  // 17. Cost estimation (including thinking tokens at output rate) and RM5 spend-cap halt
+  results.push(
+    await runCase("17-cost-estimation-and-spend-cap-halt", async () => {
+      // At gemini-4-hydrogen ($1.50/1M in, $7.50/1M out+thinking) and FX=4.20:
+      // 100,000 in ($0.15) + 50,000 out ($0.375) + 50,000 thinking ($0.375) = $0.90 USD = RM3.78 per call!
+      // With cap RM5.00: call 1 succeeds (RM3.78), call 2 pushes to RM7.56 -> halts call 3 pre-flight!
+      const provider = new MockExtractionProvider("none", {
+        inputTokenCount: 100_000,
+        outputTokenCount: 50_000,
+        thinkingTokenCount: 50_000,
+      });
+      const cfg = loadExp06Config({
+        mode: "mock",
+        modelId: "gemini-4-hydrogen",
+        maxLiveRequests: 12,
+        maxEstimatedSpendMyr: 5.0,
+        usdToMyrRate: 4.2,
+        bypassCache: true,
+        env: {},
+      });
+      const budget = new RequestBudgetGuard(12, cfg.maxImageBytes, cfg.maxImagePixels, {
+        maxEstimatedSpendMyr: 5.0,
+      });
+
+      const r1 = await executeExtractionJob(makeSampleJob({ regionId: "sp-r1" }), provider, cfg, budget, null, new Set());
+      assert(r1.validationPassed, "First call should succeed");
+      assert(Math.abs((r1.usage.estimatedCostUsd ?? 0) - 0.9) < 1e-5, `Expected $0.90 USD, got ${r1.usage.estimatedCostUsd}`);
+      assert(Math.abs((r1.usage.estimatedCostMyr ?? 0) - 3.78) < 1e-4, `Expected RM3.78, got ${r1.usage.estimatedCostMyr}`);
+
+      const r2 = await executeExtractionJob(makeSampleJob({ regionId: "sp-r2" }), provider, cfg, budget, null, new Set());
+      assert(r2.validationPassed && budget.isHalted() && budget.getHaltCategory() === "spend-cap", "Second call should trip RM5 spend cap");
+
+      const r3 = await executeExtractionJob(makeSampleJob({ regionId: "sp-r3" }), provider, cfg, budget, null, new Set());
+      assert(r3.outcome === "spend-cap-reached" && !r3.validationPassed, `Expected spend-cap-reached, got ${r3.outcome}`);
+      assert(provider.callCount === 2, `Expected 3rd call blocked pre-flight, got ${provider.callCount} calls`);
+      return `Verified exact token cost ($0.90 / RM3.78 per call incl. thinking tokens) and immediate halt once RM5.00 cap crossed`;
+    })
+  );
+
+  // 18. Persistent usage ledger enforces cumulative request & spend caps across process restarts
+  results.push(
+    await runCase("18-persistent-usage-ledger-cross-run-enforcement", async () => {
+      if (fs.existsSync(LEDGER_TEST_PATH)) fs.unlinkSync(LEDGER_TEST_PATH);
+      const ledgerRun1 = new PersistentUsageLedger(LEDGER_TEST_PATH);
+      const provider = new MockExtractionProvider("none", {
+        inputTokenCount: 20_000,
+        outputTokenCount: 10_000,
+        thinkingTokenCount: 5_000,
+      });
+      const cfg = loadExp06Config({
+        mode: "mock",
+        modelId: "gemini-4-hydrogen",
+        maxLiveRequests: 2,
+        maxEstimatedSpendMyr: 5.0,
+        usdToMyrRate: 4.2,
+        bypassCache: true,
+        env: {},
+      });
+      const b1 = new RequestBudgetGuard(2, cfg.maxImageBytes, cfg.maxImagePixels, {
+        maxEstimatedSpendMyr: 5.0,
+      });
+      await executeExtractionJob(makeSampleJob({ regionId: "l-r1" }), provider, cfg, b1, null, new Set(), {
+        ledger: ledgerRun1,
+        runId: "run-1",
+      });
+      await executeExtractionJob(makeSampleJob({ regionId: "l-r2" }), provider, cfg, b1, null, new Set(), {
+        ledger: ledgerRun1,
+        runId: "run-1",
+      });
+
+      // Simulate fresh process restart reading the persisted ledger from disk
+      const ledgerRun2 = new PersistentUsageLedger(LEDGER_TEST_PATH);
+      const prior = ledgerRun2.getTotals();
+      assert(prior.budgetedRequestsAttempted === 2, `Expected 2 persisted attempts, got ${prior.budgetedRequestsAttempted}`);
+      assert(prior.totalThinkingTokens === 10_000, `Expected 10000 thinking tokens persisted, got ${prior.totalThinkingTokens}`);
+      assert(prior.totalEstimatedCostMyr > 0, "Expected persisted estimated MYR spend > 0");
+
+      const b2 = new RequestBudgetGuard(2, cfg.maxImageBytes, cfg.maxImagePixels, {
+        priorAttemptedRequests: prior.budgetedRequestsAttempted,
+        priorEstimatedSpendMyr: prior.totalEstimatedCostMyr,
+        maxEstimatedSpendMyr: 5.0,
+      });
+      const r3 = await executeExtractionJob(makeSampleJob({ regionId: "l-r3" }), provider, cfg, b2, null, new Set(), {
+        ledger: ledgerRun2,
+        runId: "run-2",
+      });
+      assert(r3.outcome === "budget-exhausted", `Expected budget-exhausted on restart, got ${r3.outcome}`);
+      assert(provider.callCount === 2, "Restarted run must not execute past persisted limit");
+      fs.unlinkSync(LEDGER_TEST_PATH);
+      return `Persisted 2 attempts + 10k thinking tokens + RM${prior.totalEstimatedCostMyr.toFixed(4)} across reload and blocked 3rd attempt cleanly`;
+    })
+  );
+
+  // 19. Unpriced model refused in live mode (prevents silent RM0 bypass of RM5 spend cap)
+  results.push(
+    await runCase("19-unpriced-model-refused-in-live-mode", async () => {
+      const cfg = loadExp06Config({
+        mode: "live",
+        modelId: "gemini-unknown-unpriced-model",
+        env: {
+          GEMINI_API_KEY: "dummy-local-test-only-never-sent",
+          PAPERFORGE_LIVE_MODE: "true",
+          PAPERFORGE_LIVE_AUTHORIZED_CREDIT_TIER: "true",
+        },
+      });
+      const elig = checkLiveEligibility(cfg);
+      assert(!elig.eligible, "Expected unpriced model to be refused for live mode");
+      assert(
+        elig.blockers.some((b) => b.includes("No verified pricing spec")),
+        "Expected explicit missing pricing blocker"
+      );
+      return `Refused unpriced model cleanly so RM5 spend cap cannot be bypassed`;
     })
   );
 

@@ -25,6 +25,7 @@ export interface ProviderRawResponse {
   returnedModelVersion: string | null;
   finishReason: string | null;
   inputTokenCount: number | null;
+  cachedInputTokenCount?: number | null;
   outputTokenCount: number | null;
   thinkingTokenCount: number | null;
   totalTokenCount: number | null;

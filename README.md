@@ -96,7 +96,7 @@ EXP-06 evaluates targeted multimodal extraction on 4 controlled cases from `synt
 ### 1. Local Verification (Zero External Network Calls)
 
 ```powershell
-# Run all 16 automated reliability, validation, injection, budget, and cache tests
+# Run all 19 automated reliability, validation, injection, budget, spend-cap, ledger, and cache tests
 pnpm run exp06:test-reliability
 
 # Generate the 12-request dry-run manifest (outputs/exp06/dry-run-manifest.json)
@@ -106,18 +106,20 @@ pnpm run exp06:dry-run
 pnpm run exp06:mock
 ```
 
-### 2. Optional Authorized Free-Tier Live Execution
+### 2. Optional Authorized Credit-Funded Paid-Tier Live Execution
 
-Live Gemini API calls are **disabled by default** and require explicit free-tier project authorization plus a local environment variable (see `.env.example`; never commit real keys):
+Live Gemini API calls are **disabled by default** and require explicit authorization for your spend-capped credit-funded project (RM35 monthly cap / USD 10 monthly Google Cloud credits) plus a local environment variable (see `.env.example`; never commit real keys). Both **max 12 requests** and **max RM5.00 estimated spend** are enforced cumulatively across restarts via `outputs/exp06/usage-ledger.json`:
 
 ```powershell
-$env:GEMINI_API_KEY = "<YOUR_FREE_TIER_API_KEY>"
+$env:GEMINI_API_KEY = "<YOUR_PROJECT_API_KEY>"
 $env:PAPERFORGE_GEMINI_MODEL = "gemini-4-hydrogen"
 $env:PAPERFORGE_LIVE_MODE = "true"
-$env:PAPERFORGE_LIVE_AUTHORIZED_FREE_TIER = "true"
+$env:PAPERFORGE_LIVE_AUTHORIZED_CREDIT_TIER = "true"
 $env:PAPERFORGE_MAX_LIVE_REQUESTS = "12"
+$env:PAPERFORGE_MAX_ESTIMATED_SPEND_MYR = "5.00"
+$env:PAPERFORGE_USD_TO_MYR_RATE = "4.20"
 
-# Verifies model presence via models.list() (no silent substitution) and runs <= 12 sequential requests
+# Verifies model presence via models.list() (no silent substitution) and runs <= 12 sequential requests (<= RM5.00)
 pnpm run exp06:live
 
 # To bypass local validated cache for repeatability measurements:

@@ -3,7 +3,8 @@
 **Experiment ID:** EXP-06  
 **Scope:** Local proof-of-concept for targeted Gemini multimodal visual extraction built on the EXP-05 `pdfjs-dist@6.5.438` + `@napi-rs/canvas@1.2.1` baseline, comparing Approach A (full rendered page), Approach B (crop only), and Approach C (crop + nearby native text context).  
 **Related Decision:** `DEC-002` (Ingestion Architecture — remains open; this report does not independently approve production architecture).  
-**Live Execution Status:** **NOT EXECUTED** — local environment has no `GEMINI_API_KEY` and neither `PAPERFORGE_LIVE_MODE=true` nor `PAPERFORGE_LIVE_AUTHORIZED_FREE_TIER=true` is set. All local implementation, schema/provenance validation, 16 reliability & cache tests, 12-request dry-run manifest, and deterministic mock end-to-end verification succeeded with zero external network calls.
+**Billing Policy (Amended):** Credit-funded paid-tier inference permitted under strict local guardrails (operator Google AI Pro USD 10 monthly Cloud credits + RM35 monthly project spend cap; EXP-06 hard-capped at **max 12 live requests** AND **max RM5.00 cumulative estimated spend** enforced via a persistent local usage ledger).  
+**Live Execution Status:** **NOT EXECUTED** — local environment has no `GEMINI_API_KEY` and neither `PAPERFORGE_LIVE_MODE=true` nor `PAPERFORGE_LIVE_AUTHORIZED_CREDIT_TIER=true` is set. All local implementation, pricing/cost estimation, persistent usage ledger, schema/provenance validation, 19 reliability/cache/spend-cap tests, 12-request dry-run manifest, and deterministic mock verification succeeded with zero external network calls.
 
 ---
 
@@ -18,8 +19,8 @@ We completed the full local EXP-06 proof of concept inside `PaperForge-Ingestion
    - Embedded raster images now record native `effectiveNativeDpi` and `lowResolutionWarning`, and low-DPI single-image scans (`Pdf Scanned Exam Testing.pdf`, ~96 DPI) export full-page fallbacks at native pixel dimensions (`561×798 px`) without wasteful upscaling.
    - Unsupported visual PDF operators (`shadingFill`, repeated/group image masks, unexpected `constructPath` layouts) now record explicit warnings and safely escalate to full-page fallback.
 3. **12-Request Dry-Run Manifest & Payload Comparison:** Prepared 4 controlled synthetic cases (`case-1-diagram`, `case-2-flowchart`, `case-3-table`, `case-4-equation`) × 3 approaches (`A-full-page`, `B-crop-only`, `C-crop-plus-context`) = **12 planned requests** (`outputs/exp06/dry-run-manifest.json`). Across the 4 synthetic cases, region cropping reduces input image pixels by **83.3%** (`8.42 MP` -> `1.40 MP`) and encoded PNG bytes by **60.4%** (`339.2 KB` -> `134.3 KB`), while Approach C adds only `132–430` characters of delimited passive native text context.
-4. **Reliability & Caching:** Automated deterministic mock testing passed **16/16** scenarios covering missing API key, invalid model, HTTP 429 quota halt, network failure, timeout, cancellation, SAFETY rejection, malformed JSON, Zod schema violations, `MAX_TOKENS` truncation, model-invented/duplicate `regionId`, prompt injection in native context, oversized image preflight rejection, request-budget exhaustion, and local validated cache reuse + explicit bypass.
-5. **Next Gate:** Live Gemini API measurements (Approaches A vs B vs C real extraction fidelity, real `usageMetadata` tokens, and real latency) await explicit operator confirmation of a free-tier project, `GEMINI_API_KEY`, and `--mode live` opt-in using the exact commands in Section C.
+4. **Reliability, Spend-Cap & Caching:** Automated deterministic mock testing passed **19/19** scenarios covering missing API key, invalid model, HTTP 429 quota halt, network failure, timeout, cancellation, SAFETY rejection, malformed JSON, Zod schema violations, `MAX_TOKENS` truncation, model-invented/duplicate `regionId`, prompt injection in native context, oversized image preflight rejection, request-budget exhaustion, local validated cache reuse + explicit bypass, exact USD/MYR cost estimation + RM5 spend-cap halt, persistent usage-ledger cross-run enforcement, and refusal of unpriced models in live mode.
+5. **Next Gate:** Live Gemini API measurements (Approaches A vs B vs C real extraction fidelity, real `usageMetadata` tokens, actual estimated USD/MYR cost, and real latency) await explicit operator environment setup (`GEMINI_API_KEY`, `PAPERFORGE_LIVE_MODE=true`, `PAPERFORGE_LIVE_AUTHORIZED_CREDIT_TIER=true`) using the exact commands in Section C.
 
 ---
 
@@ -51,35 +52,56 @@ We completed the full local EXP-06 proof of concept inside `PaperForge-Ingestion
 
 ---
 
-## C. Free-Tier and Request-Budget Configuration
+## C. Credit-Funded Paid-Tier Pricing, Rate Limits and Request-Budget Configuration
 
-Live requests are blocked by default behind **four mandatory gates** enforced in [src/exp06/config.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/config.ts) and [src/exp06/budget.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/budget.ts):
+### Verified Model Pricing & Paid Tier 1 Rate Limits (Verified 2026-12-04)
+
+| Parameter | Verified Value (`gemini-4-hydrogen`, Paid Standard Tier) |
+|---|---|
+| Input tokens (text / image / video / audio) | **\$1.50 / 1M tokens** (~RM6.24/1M at 4.16 mid-market; RM6.30/1M at conservative 4.20 FX) |
+| Cached input tokens (`cachedContentTokenCount`) | **\$0.075 / 1M tokens** |
+| Output tokens **including thinking/reasoning tokens** (`candidatesTokenCount + thoughtsTokenCount`) | **\$7.50 / 1M tokens** (~RM31.20/1M at 4.16 mid-market; RM31.50/1M at conservative 4.20 FX) |
+| Context window | 1,000,000 tokens (flat pricing across full window) |
+| Paid Tier 1 Rate Limits | Tier 1 requires an active linked billing account; interactive RPM/TPM limits scale automatically with account standing on rolling 10-minute windows (typical baseline 1,000–1,500 RPM; Batch enqueued limit 3,000,000 tokens/model). Exact active project limits must be checked in the operator's Google AI Studio dashboard. |
+| Conservative FX Default | `PAPERFORGE_USD_TO_MYR_RATE=4.20` (slightly above verified Dec 2026 mid-market ~4.15–4.17 MYR/USD for spend-cap safety margin; configurable). |
+| Illustrative 12-Request Estimate *(not a live measurement)* | At ~2k input + ~1.5k output/thinking tokens per request, 12 requests would cost roughly **~\$0.17 USD (~RM0.71 MYR)**—well within the RM5.00 experimental cap and RM35 monthly project cap. Actual spend will be recorded strictly from live `usageMetadata`. |
+
+### Mandatory Live Execution Gates & Persistent Usage Ledger
+
+Live requests are blocked by default behind **six mandatory gates** enforced in [src/exp06/config.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/config.ts), [src/exp06/pricing.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/pricing.ts), [src/exp06/ledger.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/ledger.ts), and [src/exp06/budget.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/budget.ts):
 
 1. Explicit CLI opt-in: `--mode live`
 2. Explicit env opt-in: `PAPERFORGE_LIVE_MODE=true`
-3. Explicit free-tier project confirmation: `PAPERFORGE_LIVE_AUTHORIZED_FREE_TIER=true`
+3. Explicit credit-funded paid-tier authorization: `PAPERFORGE_LIVE_AUTHORIZED_CREDIT_TIER=true`
 4. Non-empty `GEMINI_API_KEY` env var (read in-memory only; never printed, persisted, or logged)
+5. Verified pricing entry for the configured `modelId` (refuses unpriced models so the RM5 spend cap cannot silently fall back to RM0)
+6. Cumulative caps enforced **across process restarts** via `outputs/exp06/usage-ledger.json` (atomic `.tmp` + rename write):
+   - `PAPERFORGE_MAX_LIVE_REQUESTS`: `12` (hard-capped to `1..12`; every attempted call including failures/timeouts counts)
+   - `PAPERFORGE_MAX_ESTIMATED_SPEND_MYR`: `5.00` (hard-capped to `0.01..5.00 MYR`)
 
-### Budget & Guardrail Defaults
-- `PAPERFORGE_GEMINI_MODEL`: `gemini-4-hydrogen` (configurable; no silent fallback)
-- `PAPERFORGE_MAX_LIVE_REQUESTS`: `12` (hard-capped to `1..12` for initial EXP-06; every attempt including failures/timeouts counts toward budget)
+### Additional Operational Guardrails
 - **Sequential execution:** `RequestBudgetGuard` rejects concurrent in-flight requests.
 - **Zero hidden SDK retries:** `httpOptions.retryOptions.attempts = 1`.
-- **Immediate halt on quota/billing errors:** Any HTTP `429`, `RESOURCE_EXHAUSTED`, quota, rate-limit, or billing error immediately trips `quotaOrBillingStopped = true` and blocks all subsequent requests.
+- **No automatic model switching or billing changes:** Refuses to substitute models or modify billing/spend-cap settings.
+- **Immediate halt:** Stops immediately when cumulative requests reach `12`, cumulative estimated spend reaches `RM5.00`, or any HTTP `429` / `RESOURCE_EXHAUSTED` / quota / billing / spend-cap error occurs.
 - **Preflight caps:** `PAPERFORGE_MAX_IMAGE_BYTES=4194304` (4 MB), `PAPERFORGE_MAX_IMAGE_PIXELS=16000000` (16 MP), `PAPERFORGE_REQUEST_TIMEOUT_MS=45000` (45 s).
 - **Network operation logging:** All network operations—including non-inference `models.list(verifyModel)` calls—are logged in `budgetSummary.networkOperations`.
 
 ### Operator Commands to Enable & Run the Bounded 12-Request Live Experiment
 
 ```powershell
-# Confirm your Google AI Studio project is on the Free tier before setting these in your local shell only:
-$env:GEMINI_API_KEY = "<YOUR_FREE_TIER_API_KEY>"
+# Confirm your project's RM35 monthly spend cap & active Google AI Pro credits in AI Studio / Cloud Console,
+# then set these in your local shell session only (never commit API keys):
+$env:GEMINI_API_KEY = "<YOUR_PROJECT_API_KEY>"
 $env:PAPERFORGE_GEMINI_MODEL = "gemini-4-hydrogen"
 $env:PAPERFORGE_LIVE_MODE = "true"
-$env:PAPERFORGE_LIVE_AUTHORIZED_FREE_TIER = "true"
+$env:PAPERFORGE_LIVE_AUTHORIZED_CREDIT_TIER = "true"
 $env:PAPERFORGE_MAX_LIVE_REQUESTS = "12"
+$env:PAPERFORGE_MAX_ESTIMATED_SPEND_MYR = "5.00"
+$env:PAPERFORGE_USD_TO_MYR_RATE = "4.20"
 
-# Execute the bounded 12-request live run (verifies model availability first; synthetic fixtures only):
+# Execute the bounded 12-request live run (verifies model availability first; synthetic fixtures only;
+# updates outputs/exp06/usage-ledger.json cumulatively after every call):
 pnpm run exp06:live
 ```
 
@@ -136,7 +158,7 @@ All 4 cases come exclusively from the controlled synthetic fixture (`synthetic-e
 
 ## H. Reliability and Validation Test Results
 
-All **16/16** automated tests in [src/exp06/test-reliability.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/test-reliability.ts) passed (`outputs/exp06/reliability-test-results.json`):
+All **19/19** automated tests in [src/exp06/test-reliability.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/test-reliability.ts) (using mock providers exclusively) passed (`outputs/exp06/reliability-test-results.json`):
 
 | # | Test Scenario | Outcome | Verified Behavior |
 |---:|---|---|---|
@@ -144,8 +166,8 @@ All **16/16** automated tests in [src/exp06/test-reliability.ts](file:///C:/User
 | 2 | Invalid model configuration | **PASS** | Returns `provider-error` (`404 NOT_FOUND`), refuses silent model switch, preserves native text, counts 1 attempt toward budget. |
 | 3 | Quota exhaustion / HTTP 429 | **PASS** | First call returns `quota-stopped` (1 attempt consumed); second call halted pre-flight (`provider.callCount === 1`). |
 | 4 | Network failure | **PASS** | Returns `provider-error` (`ECONNRESET`) without retrying; native text preserved intact. |
-| 5 | Request timeout (`40 ms`) | **PASS** | `AbortController` deadline aborts in-flight call cleanly (`48.13 ms`, `outcome=timeout`), counts 1 attempt. |
-| 6 | Request cancellation (`AbortSignal`) | **PASS** | External `AbortController` cancels in-flight call (`14.87 ms`, `outcome=cancelled`). |
+| 5 | Request timeout (`40 ms`) | **PASS** | `AbortController` deadline aborts in-flight call cleanly (`51.82 ms`, `outcome=timeout`), counts 1 attempt. |
+| 6 | Request cancellation (`AbortSignal`) | **PASS** | External `AbortController` cancels in-flight call (`30.05 ms`, `outcome=cancelled`). |
 | 7 | Provider rejection (`SAFETY`) | **PASS** | Empty SAFETY-blocked candidate rejected (`outcome=validation-failed`, `finishReason=SAFETY` preserved). |
 | 8 | Malformed JSON | **PASS** | Rejected cleanly with `Malformed JSON` error; never accepted or cached. |
 | 9 | Schema-invalid response | **PASS** | Rejected cleanly via Zod (`9` field/type issues reported). |
@@ -156,6 +178,9 @@ All **16/16** automated tests in [src/exp06/test-reliability.ts](file:///C:/User
 | 14 | Oversized input preflight | **PASS** | `36,230 B` image rejected against `1,024 B` preflight cap with `provider.callCount === 0`. |
 | 15 | Request-budget exhaustion | **PASS** | With `maxRequests=2`, requests 1–2 succeed and request 3 returns `budget-exhausted` with `provider.callCount === 2`. |
 | 16 | Local cache validation, reuse & bypass | **PASS** | Malformed results never cached (`0` files); validated result cached; replay served from cache (`cacheHit=true`, `countedTowardRequestBudget=false`); `--no-cache` bypass forced fresh inference. |
+| 17 | Cost estimation & RM5 spend-cap halt | **PASS** | Verified exact USD/MYR cost (`$0.90` / `RM3.78` per call including thinking tokens billed at `$7.50/1M`) and immediate pre-flight `spend-cap-reached` halt once RM5.00 cap crossed. |
+| 18 | Persistent usage ledger cross-run enforcement | **PASS** | Persisted `2` attempts, `10,000` thinking tokens, and `RM1.1970` across reload and blocked 3rd attempt cleanly (`budget-exhausted`). |
+| 19 | Unpriced model refused in live mode | **PASS** | Refused `"gemini-unknown-unpriced-model"` so RM5.00 spend cap cannot be silently bypassed. |
 
 Additionally verified live CLI gate directly: `node dist/exp06/run-exp06.js --mode live` exited cleanly with code `2` and made `0` network calls when env gates were unset.
 
@@ -236,8 +261,8 @@ Pending live Gemini 4 Hydrogen validation of Approaches A vs B vs C, the recomme
 - Updated manifests & config: [.gitignore](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/.gitignore), [.env.example](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/.env.example), [package.json](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/package.json), [pnpm-lock.yaml](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/pnpm-lock.yaml)
 - Scoped EXP-05 PDF.js refinements: [src/schema.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/schema.ts), [src/region-detector.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/region-detector.ts), [src/pdfjs-extractor.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/pdfjs-extractor.ts)
 - EXP-06 synthetic reference expectations: [fixtures/exp06-reference-expectations.json](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/fixtures/exp06-reference-expectations.json)
-- EXP-06 TypeScript modules: [src/exp06/schema.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/schema.ts), [src/exp06/config.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/config.ts), [src/exp06/prompts.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/prompts.ts), [src/exp06/budget.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/budget.ts), [src/exp06/cache.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/cache.ts), [src/exp06/provider.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/provider.ts), [src/exp06/gemini-provider.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/gemini-provider.ts), [src/exp06/mock-provider.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/mock-provider.ts), [src/exp06/orchestrator.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/orchestrator.ts), [src/exp06/run-exp06.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/run-exp06.ts), [src/exp06/test-reliability.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/test-reliability.ts)
-- Local gitignored EXP-06 artifacts (`outputs/exp06/`): `dry-run-manifest.json`, `mock-results.json`, `reliability-test-results.json`, `inputs/*.png`, `cache-mock/*.json`
+- EXP-06 TypeScript modules: [src/exp06/schema.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/schema.ts), [src/exp06/config.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/config.ts), [src/exp06/pricing.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/pricing.ts), [src/exp06/ledger.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/ledger.ts), [src/exp06/prompts.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/prompts.ts), [src/exp06/budget.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/budget.ts), [src/exp06/cache.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/cache.ts), [src/exp06/provider.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/provider.ts), [src/exp06/gemini-provider.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/gemini-provider.ts), [src/exp06/mock-provider.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/mock-provider.ts), [src/exp06/orchestrator.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/orchestrator.ts), [src/exp06/run-exp06.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/run-exp06.ts), [src/exp06/test-reliability.ts](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/src/exp06/test-reliability.ts)
+- Local gitignored EXP-06 artifacts (`outputs/exp06/`): `dry-run-manifest.json`, `mock-results.json`, `reliability-test-results.json`, `usage-ledger.json` (live persistent ledger), `usage-ledger-mock.json`, `inputs/*.png`, `cache-mock/*.json`
 - Documentation: [experiment-06-report.md](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/experiment-06-report.md), [README.md](file:///C:/Users/gooyo/Documents/GitHub/PaperForge-Ingestion-Lab/README.md)
 
 ---

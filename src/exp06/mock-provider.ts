@@ -20,11 +20,21 @@ export type MockFaultMode =
   | "prompt-injection-attempt-resisted"
   | "prompt-injection-compromised";
 
+export interface SimulatedTokenUsage {
+  inputTokenCount: number;
+  cachedInputTokenCount?: number;
+  outputTokenCount: number;
+  thinkingTokenCount: number;
+}
+
 export class MockExtractionProvider implements VisualExtractionProvider {
   public readonly providerName = "deterministic-mock";
   public callCount = 0;
 
-  constructor(private readonly faultMode: MockFaultMode = "none") {}
+  constructor(
+    private readonly faultMode: MockFaultMode = "none",
+    private readonly simulatedTokens?: SimulatedTokenUsage
+  ) {}
 
   private buildHappyPayload(req: ProviderExtractionRequest): VisualExtractionPayload {
     const isContext = req.approach === "C-crop-plus-context";
@@ -332,18 +342,26 @@ export class MockExtractionProvider implements VisualExtractionProvider {
       case "none":
       default: {
         const payload = this.buildHappyPayload(req);
+        const sim = this.simulatedTokens;
         return {
           providerName: this.providerName,
           rawText: JSON.stringify(payload),
           returnedModelVersion: `${req.modelId}-mock`,
           finishReason: "STOP",
-          // Explicitly null in mock mode: never fabricate fake API token counts!
-          inputTokenCount: null,
-          outputTokenCount: null,
-          thinkingTokenCount: null,
-          totalTokenCount: null,
+          // Default mock mode keeps token counts null; optional simulatedTokens used only in unit tests for cost/spend-cap verification.
+          inputTokenCount: sim ? sim.inputTokenCount : null,
+          cachedInputTokenCount: sim ? (sim.cachedInputTokenCount ?? 0) : null,
+          outputTokenCount: sim ? sim.outputTokenCount : null,
+          thinkingTokenCount: sim ? sim.thinkingTokenCount : null,
+          totalTokenCount: sim
+            ? sim.inputTokenCount + sim.outputTokenCount + sim.thinkingTokenCount
+            : null,
           usageSource: "deterministic-mock-not-live",
-          warnings: ["Mock response: token counts intentionally null (no live Gemini API call)."],
+          warnings: [
+            sim
+              ? "Mock unit-test response with deterministic synthetic token counts (no live API call)."
+              : "Mock response: token counts intentionally null (no live Gemini API call).",
+          ],
         };
       }
     }

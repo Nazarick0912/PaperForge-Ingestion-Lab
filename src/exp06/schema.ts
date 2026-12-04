@@ -101,9 +101,13 @@ export interface ExtractionUsageMetrics {
   imageEncodedBytes: number;
   imageCount: number;
   inputTokenCount: number | null;
+  cachedInputTokenCount: number | null;
   outputTokenCount: number | null;
   thinkingTokenCount: number | null;
   totalTokenCount: number | null;
+  estimatedCostUsd: number | null;
+  estimatedCostMyr: number | null;
+  usdToMyrRate: number;
   finishReason: string | null;
   usageSource: "live-gemini-api" | "deterministic-mock-not-live" | "cache-hit-no-inference";
   countedTowardRequestBudget: boolean;
@@ -118,6 +122,7 @@ export interface ExtractionAttemptResult {
     | "validation-failed"
     | "provider-error"
     | "quota-stopped"
+    | "spend-cap-reached"
     | "timeout"
     | "cancelled"
     | "preflight-rejected"

@@ -8,6 +8,8 @@ import {
   type LocalExtractionCache,
 } from "./cache.js";
 import type { Exp06RuntimeConfig } from "./config.js";
+import type { PersistentUsageLedger } from "./ledger.js";
+import { estimateRequestCost } from "./pricing.js";
 import {
   buildExtractionUserPrompt,
   EXTRACTION_SYSTEM_INSTRUCTION,
@@ -40,6 +42,12 @@ export interface PreparedExtractionJob {
   pageNativeCharCount: number;
 }
 
+export interface ExecutionContextOptions {
+  ledger?: PersistentUsageLedger | null;
+  runId?: string;
+  externalAbortSignal?: AbortSignal;
+}
+
 export async function executeExtractionJob(
   job: PreparedExtractionJob,
   provider: VisualExtractionProvider,
@@ -47,8 +55,16 @@ export async function executeExtractionJob(
   budget: RequestBudgetGuard,
   cache: LocalExtractionCache | null,
   seenRegionIds: Set<string>,
-  externalAbortSignal?: AbortSignal
+  ctxOrAbort?: ExecutionContextOptions | AbortSignal
 ): Promise<ExtractionAttemptResult> {
+  const ctx: ExecutionContextOptions =
+    ctxOrAbort && "aborted" in ctxOrAbort
+      ? { externalAbortSignal: ctxOrAbort }
+      : (ctxOrAbort ?? {});
+  const ledger = ctx.ledger ?? null;
+  const runId = ctx.runId ?? `run-${Date.now()}`;
+  const externalAbortSignal = ctx.externalAbortSignal;
+
   const startMs = performance.now();
   const imageBuf = fs.existsSync(job.imagePath) ? fs.readFileSync(job.imagePath) : Buffer.alloc(0);
   const imageSha256 = sha256Hex(imageBuf);
@@ -81,7 +97,34 @@ export async function executeExtractionJob(
     nativeTextAuthoritative: true as const,
   };
 
-  // 1. Check local cache first (never counts as a new model inference request)
+  const recordLedger = (res: ExtractionAttemptResult) => {
+    if (!ledger) return;
+    ledger.append({
+      timestamp: new Date().toISOString(),
+      runId,
+      mode: config.mode === "live" ? "live" : "mock",
+      caseId: res.caseId,
+      regionId: res.regionId,
+      approach: res.approach,
+      modelId: config.modelId,
+      returnedModelVersion: res.provenance.returnedModelVersion,
+      outcome: res.outcome,
+      validationPassed: res.validationPassed,
+      cacheHit: res.provenance.cacheHit,
+      countedTowardBudget: res.usage.countedTowardRequestBudget,
+      durationMs: res.usage.durationMs,
+      inputTokenCount: res.usage.inputTokenCount,
+      cachedInputTokenCount: res.usage.cachedInputTokenCount,
+      outputTokenCount: res.usage.outputTokenCount,
+      thinkingTokenCount: res.usage.thinkingTokenCount,
+      totalTokenCount: res.usage.totalTokenCount,
+      estimatedCostUsd: res.usage.estimatedCostUsd,
+      estimatedCostMyr: res.usage.estimatedCostMyr,
+      usdToMyrRate: res.usage.usdToMyrRate,
+    });
+  };
+
+  // 1. Check local cache first (never counts as a new model inference request or spend)
   const cacheKey = computeExtractionCacheKey({
     imageSha256,
     contextSha256,
@@ -107,7 +150,7 @@ export async function executeExtractionJob(
       );
       if (validation.ok && validation.payload) {
         seenRegionIds.add(validation.payload.regionId);
-        return {
+        const cacheRes: ExtractionAttemptResult = {
           caseId: job.caseId,
           regionId: job.regionId,
           approach: job.approach,
@@ -129,9 +172,13 @@ export async function executeExtractionJob(
             imageEncodedBytes: imageBuf.length,
             imageCount: 1,
             inputTokenCount: null,
+            cachedInputTokenCount: null,
             outputTokenCount: null,
             thinkingTokenCount: null,
             totalTokenCount: null,
+            estimatedCostUsd: 0,
+            estimatedCostMyr: 0,
+            usdToMyrRate: config.usdToMyrRate,
             finishReason: "CACHE_HIT",
             usageSource: "cache-hit-no-inference",
             countedTowardRequestBudget: false,
@@ -140,11 +187,13 @@ export async function executeExtractionJob(
           rawModelTextPreview: null,
           preservedNativeTextRef,
         };
+        recordLedger(cacheRes);
+        return cacheRes;
       }
     }
   }
 
-  // 2. Preflight checks (size, dimensions, budget, halt status)
+  // 2. Preflight checks (size, dimensions, request budget, RM5 spend cap, halt status)
   const preflight = budget.checkPreflight({
     byteLength: imageBuf.length,
     widthPx: job.imageWidthPx,
@@ -152,17 +201,19 @@ export async function executeExtractionJob(
   });
 
   if (!preflight.ok) {
-    const isBudget =
-      preflight.reason?.includes("budget exhausted") || preflight.reason?.includes("quota/billing");
+    const outcome =
+      preflight.code === "spend-cap"
+        ? "spend-cap-reached"
+        : preflight.code === "quota-stopped"
+          ? "quota-stopped"
+          : preflight.code === "budget-exhausted"
+            ? "budget-exhausted"
+            : "preflight-rejected";
     return {
       caseId: job.caseId,
       regionId: job.regionId,
       approach: job.approach,
-      outcome: budget.isHalted()
-        ? "quota-stopped"
-        : isBudget
-          ? "budget-exhausted"
-          : "preflight-rejected",
+      outcome,
       validationPassed: false,
       validationErrors: [],
       warnings: [],
@@ -175,9 +226,13 @@ export async function executeExtractionJob(
         imageEncodedBytes: imageBuf.length,
         imageCount: 1,
         inputTokenCount: null,
+        cachedInputTokenCount: null,
         outputTokenCount: null,
         thinkingTokenCount: null,
         totalTokenCount: null,
+        estimatedCostUsd: null,
+        estimatedCostMyr: null,
+        usdToMyrRate: config.usdToMyrRate,
         finishReason: null,
         usageSource:
           provider.providerName === "@google/genai"
@@ -249,7 +304,18 @@ export async function executeExtractionJob(
       rawResp.finishReason
     );
 
-    budget.finishAttempt(validation.ok, null);
+    const cost = config.modelPricing
+      ? estimateRequestCost({
+          inputTokenCount: rawResp.inputTokenCount,
+          cachedInputTokenCount: rawResp.cachedInputTokenCount ?? null,
+          outputTokenCount: rawResp.outputTokenCount,
+          thinkingTokenCount: rawResp.thinkingTokenCount,
+          pricing: config.modelPricing,
+          usdToMyrRate: config.usdToMyrRate,
+        })
+      : { estimatedCostUsd: null, estimatedCostMyr: null, usdToMyrRate: config.usdToMyrRate, basis: "No pricing spec" };
+
+    budget.finishAttempt(validation.ok, null, cost.estimatedCostMyr);
     budget.logNetworkOperation({
       timestamp: new Date().toISOString(),
       operation: `generateContent(${job.caseId}:${job.approach})`,
@@ -257,6 +323,7 @@ export async function executeExtractionJob(
       outcome: validation.ok ? "success" : "validation-failed",
       durationMs,
       countedTowardInferenceBudget: true,
+      estimatedCostMyr: cost.estimatedCostMyr,
     });
 
     if (validation.ok && validation.payload) {
@@ -285,7 +352,7 @@ export async function executeExtractionJob(
       }
     }
 
-    return {
+    const result: ExtractionAttemptResult = {
       caseId: job.caseId,
       regionId: job.regionId,
       approach: job.approach,
@@ -305,9 +372,13 @@ export async function executeExtractionJob(
         imageEncodedBytes: imageBuf.length,
         imageCount: 1,
         inputTokenCount: rawResp.inputTokenCount,
+        cachedInputTokenCount: rawResp.cachedInputTokenCount ?? null,
         outputTokenCount: rawResp.outputTokenCount,
         thinkingTokenCount: rawResp.thinkingTokenCount,
         totalTokenCount: rawResp.totalTokenCount,
+        estimatedCostUsd: cost.estimatedCostUsd,
+        estimatedCostMyr: cost.estimatedCostMyr,
+        usdToMyrRate: config.usdToMyrRate,
         finishReason: rawResp.finishReason,
         usageSource: rawResp.usageSource,
         countedTowardRequestBudget: true,
@@ -316,6 +387,9 @@ export async function executeExtractionJob(
       rawModelTextPreview: validation.ok ? null : (rawResp.rawText?.slice(0, 400) ?? null),
       preservedNativeTextRef,
     };
+
+    recordLedger(result);
+    return result;
   } catch (err) {
     const durationMs = Number((performance.now() - startMs).toFixed(2));
     const quotaErr = isQuotaOrBillingError(err);
@@ -323,7 +397,7 @@ export async function executeExtractionJob(
       (err instanceof Error && err.name === "AbortError") ||
       controller.signal.aborted;
 
-    budget.finishAttempt(false, quotaErr);
+    budget.finishAttempt(false, quotaErr, null);
     const outcome = quotaErr
       ? "quota-stopped"
       : isAbort
@@ -340,9 +414,10 @@ export async function executeExtractionJob(
       outcome,
       durationMs,
       countedTowardInferenceBudget: true,
+      estimatedCostMyr: null,
     });
 
-    return {
+    const errRes: ExtractionAttemptResult = {
       caseId: job.caseId,
       regionId: job.regionId,
       approach: job.approach,
@@ -359,9 +434,13 @@ export async function executeExtractionJob(
         imageEncodedBytes: imageBuf.length,
         imageCount: 1,
         inputTokenCount: null,
+        cachedInputTokenCount: null,
         outputTokenCount: null,
         thinkingTokenCount: null,
         totalTokenCount: null,
+        estimatedCostUsd: null,
+        estimatedCostMyr: null,
+        usdToMyrRate: config.usdToMyrRate,
         finishReason: null,
         usageSource:
           provider.providerName === "@google/genai"
@@ -373,6 +452,8 @@ export async function executeExtractionJob(
       rawModelTextPreview: null,
       preservedNativeTextRef,
     };
+    recordLedger(errRes);
+    return errRes;
   } finally {
     clearTimeout(timer);
     if (externalAbortSignal) {

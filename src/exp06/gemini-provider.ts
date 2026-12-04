@@ -105,6 +105,7 @@ export class GeminiExtractionProvider implements VisualExtractionProvider {
       returnedModelVersion: response.modelVersion ?? null,
       finishReason,
       inputTokenCount: usage?.promptTokenCount ?? null,
+      cachedInputTokenCount: usage?.cachedContentTokenCount ?? null,
       outputTokenCount: usage?.candidatesTokenCount ?? null,
       thinkingTokenCount: usage?.thoughtsTokenCount ?? null,
       totalTokenCount: usage?.totalTokenCount ?? null,
