@@ -19,7 +19,8 @@ Reproducible technical laboratory investigating **local native PDF extraction, d
 - `python/` — Stage B (`pymupdf==2.2`) reference extractor & safety tests; Stage C (`docling==2.156.0` CPU-only, OCR=off) model prefetcher, extractor, and safety tests.
 - `outputs/` — Generated reference renders, color-coded annotated overlays, region crops, full-page fallbacks, `extraction.json`, `benchmark-summary.json`, safety reports, `metrics-summary.json`, and `outputs/exp06/` (dry-run manifest, mock/live results, reliability report, local cache).
 - `experiment-report.md` — Full EXP-05 evaluation report (Sections A–N).
-- `experiment-06-report.md` — Full EXP-06 targeted Gemini API & visual extraction report (Sections A–N).
+- `experiment-06-report.md` — Full EXP-06 / EXP-06B targeted Gemini API, live results & post-inference evaluation report.
+- `experiment-07-report.md` — Full EXP-07 combined hybrid PDF ingestion prototype report (Sections A–L).
 
 ## Reproduction Steps
 
@@ -96,7 +97,7 @@ EXP-06 evaluates targeted multimodal extraction on 4 controlled cases from `synt
 ### 1. Local Verification (Zero External Network Calls)
 
 ```powershell
-# Run all 19 automated reliability, validation, injection, budget, spend-cap, ledger, and cache tests
+# Run all 26 automated reliability, validation, injection, budget, spend-cap, ledger, lock, and cache tests
 pnpm run exp06:test-reliability
 
 # Generate the 12-request dry-run manifest (outputs/exp06/dry-run-manifest.json)
@@ -124,4 +125,41 @@ pnpm run exp06:live
 
 # To bypass local validated cache for repeatability measurements:
 node dist/exp06/run-exp06.js --mode live --verify-models --no-cache
+```
+
+## EXP-07: Combined Hybrid Document Ingestion Prototype
+
+EXP-07 integrates EXP-05 native PDF.js extraction + deterministic region detection with EXP-06 multimodal architecture, conservative per-page deduplication, strict asset/provenance manifests, and verified recorded-response replay behind one CLI entry point (`src/exp07/cli.ts`). Zero external network calls are made in `native-only`, `mock-hybrid`, or `recorded-replay` modes (`live` remains gated).
+
+### 1. Single CLI Entry Point
+
+```powershell
+pnpm run build
+
+# Native-only (retains unresolved visual assets & limitations; 0 AI calls)
+node dist/exp07/cli.js --file "fixtures/synthetic-eval.pdf" --mode native-only
+
+# Recorded-response replay (strict identity-verified replay of EXP-06 live results; 0 new API calls)
+node dist/exp07/cli.js --file "fixtures/synthetic-eval.pdf" --mode recorded-replay
+
+# Deterministic mock-hybrid (v2 prompt/schema; mock blocks explicitly tagged isMockDerived=true)
+node dist/exp07/cli.js --file "fixtures/Pdf Diagram Testing.pdf" --mode mock-hybrid
+
+# Optional provisional dense-page escalation probe (records unvalidated multi-region warning)
+node dist/exp07/cli.js --file "fixtures/synthetic-eval.pdf" --mode native-only --dense-threshold 3
+```
+
+Outputs are written to `outputs/exp07/<slug>-<mode>/unified-source.json` and `asset-manifest.json`.
+
+### 2. Automated Verification & Full Local Corpus Evaluation
+
+```powershell
+# Preserve & re-verify EXP-06 reliability suite (26/26)
+pnpm run exp06:test-reliability
+
+# Run EXP-07 combined pipeline tests (14/14, asserts 0 external fetch calls)
+pnpm run exp07:test
+
+# Run full local corpus evaluation (pure native + synthetic + 4 real PDFs, 0 external calls)
+pnpm run exp07:corpus
 ```
