@@ -1,6 +1,6 @@
-# PaperForge-Ingestion-Lab (EXP-05 – EXP-08)
+# PaperForge-Ingestion-Lab (EXP-05 – EXP-09)
 
-Reproducible technical laboratory investigating **local native PDF, DOCX, and PPTX extraction, deterministic visual-region detection, targeted Gemini multimodal visual extraction, and unified hybrid ingestion** for PaperForge (`DEC-002`).
+Reproducible technical laboratory investigating **local native PDF, DOCX, and PPTX extraction, deterministic visual-region detection, targeted Gemini multimodal visual extraction, unified hybrid ingestion, and production handoff validation** for PaperForge (`DEC-002`).
 
 > **Privacy & Isolation:** All native PDF/DOCX/PPTX processing runs strictly locally with zero external AI API calls. Private examination/educational files (`fixtures/*.pdf`, `fixtures/*.docx`, `fixtures/*.pptx`), rendered pages, extracted assets, JSON dumps (`outputs/`), temporary safety fixtures (`tmp/`), and virtual environments (`.venv-*`, `node_modules/`) are excluded via `.gitignore`.
 
@@ -14,14 +14,15 @@ Reproducible technical laboratory investigating **local native PDF, DOCX, and PP
 
 ## Directory Layout
 
-- `fixtures/` — Place private educational PDFs/Office files here (gitignored). Contains tracked expectations (`synthetic-eval.expected.json`, `exp06-reference-expectations.json`, `exp08-docx-expected.json`, `exp08-pptx-expected.json`) and locally generated synthetic fixtures (`synthetic-eval.pdf`, `synthetic-eval.docx`, `synthetic-eval.pptx`).
-- `src/` — Stage A (`pdfjs-dist@6.5.438` + `@napi-rs/canvas@1.2.1`), shared geometry & deterministic visual-region detector, synthetic fixture generator, PDF.js safety tests, metrics aggregator, `src/exp06/` (EXP-06 Gemini API proof of concept, mock harness, cache, and reliability tests), `src/exp07/` (EXP-07 unified schema, hybrid PDF pipeline, CLI), and `src/exp08/` (EXP-08 bounded OOXML security core, native DOCX/PPTX adapters, multi-format dispatcher, and Office/security tests).
+- `fixtures/` — Place private educational PDFs/Office files here (gitignored). Contains tracked expectations (`synthetic-eval.expected.json`, `exp06-reference-expectations.json`, `exp08-docx-expected.json`, `exp08-pptx-expected.json`, `exp09-reference-expectations.json`) and locally generated synthetic fixtures (`synthetic-eval.pdf`, `synthetic-eval.docx`, `synthetic-eval.pptx`).
+- `src/` — Stage A (`pdfjs-dist@6.5.438` + `@napi-rs/canvas@1.2.1`), shared geometry & deterministic visual-region detector, synthetic fixture generator, PDF.js safety tests, metrics aggregator, `src/exp06/` (EXP-06 Gemini API proof of concept, mock harness, cache, and reliability tests), `src/exp07/` (EXP-07 unified schema, hybrid PDF pipeline, CLI), `src/exp08/` (EXP-08 bounded OOXML security core, native DOCX/PPTX adapters, multi-format dispatcher, and Office/security tests), and `src/exp09/` (EXP-09 multi-MIME validation & derived conversion, final acceptance tests, and gated 6-case `EXP-09-LIVE` runner).
 - `python/` — Stage B (`pymupdf==2.2`) reference extractor & safety tests; Stage C (`docling==2.156.0` CPU-only, OCR=off) model prefetcher, extractor, and safety tests.
-- `outputs/` — Generated reference renders, color-coded annotated overlays, region crops, full-page fallbacks, `extraction.json`, `benchmark-summary.json`, safety reports, `metrics-summary.json`, `outputs/exp06/`, `outputs/exp07/`, and `outputs/exp08/` (DOCX/PPTX unified outputs & test summaries).
+- `outputs/` — Generated reference renders, color-coded annotated overlays, region crops, full-page fallbacks, `extraction.json`, `benchmark-summary.json`, safety reports, `metrics-summary.json`, `outputs/exp06/`, `outputs/exp07/`, `outputs/exp08/`, and `outputs/exp09/` (dry-run manifest, mock/live results, acceptance test results).
 - `experiment-report.md` — Full EXP-05 evaluation report (Sections A–N).
 - `experiment-06-report.md` — Full EXP-06 / EXP-06B targeted Gemini API, live results & post-inference evaluation report.
 - `experiment-07-report.md` — Full EXP-07 combined hybrid PDF ingestion prototype report (Sections A–L).
 - `experiment-08-report.md` — Full EXP-08 native DOCX & PPTX ingestion adapters report (Sections A–L).
+- `experiment-09-report.md` — Final EXP-09 acceptance, `EXP-09-LIVE` preparation & production handoff inventory (Sections A–G).
 
 ## Reproduction Steps
 
@@ -197,3 +198,37 @@ node dist/exp07/cli.js --file "fixtures/synthetic-eval.docx" --mode mock-hybrid 
 ```
 
 DOCX and PPTX outputs are written to `outputs/exp08/<slug>-docx-<mode>/` and `outputs/exp08/<slug>-pptx-<mode>/` (`unified-source.json`, `asset-manifest.json`, and `office-assets/`).
+
+## EXP-09: Final Hybrid Ingestion Acceptance & `EXP-09-LIVE` Preparation
+
+EXP-09 completes final local hardening (multi-MIME provider validation + provenance-preserving derived PNG conversion, nested PPTX `<p:grpSp>` affine composition + safe rotated fallback, DOCX locator hardening, cooperative `AbortSignal` cleanup, uniform `sourceLocation` across PDF/DOCX/PPTX) and prepares the bounded 6-request `EXP-09-LIVE` validation (`<= RM2.00`, separate ledger `outputs/exp09/usage-ledger-exp09.json`, `exp07-prompt-v2` / `exp07-response-v2`).
+
+### 1. Local Acceptance & Dry-Run Verification (Zero External Calls)
+
+```powershell
+# Run EXP-09 final acceptance suite (7/7, asserts 0 external fetch calls)
+pnpm run exp09:test
+
+# Generate 6-case dry-run manifest with exact pre-dispatch cost projections (outputs/exp09/dry-run-manifest.json)
+pnpm run exp09:dry-run
+
+# Run 6-case deterministic v2 mock verification (outputs/exp09/mock-results.json)
+pnpm run exp09:mock
+```
+
+### 2. Optional Manual Execution of `EXP-09-LIVE` (Explicit Operator Opt-In Required)
+
+Live execution requires explicit operator authorization, uses a dedicated ledger (`outputs/exp09/usage-ledger-exp09.json`) without modifying `outputs/exp06/usage-ledger.json`, and enforces `<= 6` requests and `<= RM2.00` conservative projected spend:
+
+```powershell
+$env:GEMINI_API_KEY = "<YOUR_PROJECT_API_KEY>"
+$env:PAPERFORGE_GEMINI_MODEL = "gemini-4-hydrogen"
+$env:PAPERFORGE_LIVE_MODE = "true"
+$env:PAPERFORGE_LIVE_AUTHORIZED_CREDIT_TIER = "true"
+$env:PAPERFORGE_EXP09_LIVE_AUTHORIZED = "true"
+$env:PAPERFORGE_EXP09_MAX_LIVE_REQUESTS = "6"
+$env:PAPERFORGE_EXP09_MAX_ESTIMATED_SPEND_MYR = "2.00"
+$env:PAPERFORGE_USD_TO_MYR_RATE = "4.20"
+
+pnpm run exp09:live
+```
