@@ -1,8 +1,8 @@
-# PaperForge-Ingestion-Lab (EXP-05)
+# PaperForge-Ingestion-Lab (EXP-05 – EXP-08)
 
-Reproducible technical laboratory investigating **local native PDF extraction, deterministic visual-region detection, crop/fallback preparation, and page routing** for PaperForge (`DEC-002`).
+Reproducible technical laboratory investigating **local native PDF, DOCX, and PPTX extraction, deterministic visual-region detection, targeted Gemini multimodal visual extraction, and unified hybrid ingestion** for PaperForge (`DEC-002`).
 
-> **Privacy & Isolation:** All PDF processing runs strictly locally with zero external AI API calls. Private examination/educational PDFs (`fixtures/*.pdf`), rendered pages, crops, JSON dumps (`outputs/`), temporary safety fixtures (`tmp/`), and virtual environments (`.venv-*`, `node_modules/`) are excluded via `.gitignore`.
+> **Privacy & Isolation:** All native PDF/DOCX/PPTX processing runs strictly locally with zero external AI API calls. Private examination/educational files (`fixtures/*.pdf`, `fixtures/*.docx`, `fixtures/*.pptx`), rendered pages, extracted assets, JSON dumps (`outputs/`), temporary safety fixtures (`tmp/`), and virtual environments (`.venv-*`, `node_modules/`) are excluded via `.gitignore`.
 
 ## Verified Reference Environment
 
@@ -14,13 +14,14 @@ Reproducible technical laboratory investigating **local native PDF extraction, d
 
 ## Directory Layout
 
-- `fixtures/` — Place the 4 private educational PDFs here (`Pdf Diagram Testing.pdf`, `Pdf Math Testing.pdf`, `Pdf Table Testing.pdf`, `Pdf Scanned Exam Testing.pdf`). Contains generated `synthetic-eval.pdf`, `synthetic-eval.expected.json`, and `exp06-reference-expectations.json`.
-- `src/` — Stage A (`pdfjs-dist@6.5.438` + `@napi-rs/canvas@1.2.1`), shared geometry & deterministic visual-region detector, synthetic fixture generator, PDF.js safety tests, metrics aggregator, and `src/exp06/` (EXP-06 Gemini API proof of concept, mock harness, cache, and reliability tests).
+- `fixtures/` — Place private educational PDFs/Office files here (gitignored). Contains tracked expectations (`synthetic-eval.expected.json`, `exp06-reference-expectations.json`, `exp08-docx-expected.json`, `exp08-pptx-expected.json`) and locally generated synthetic fixtures (`synthetic-eval.pdf`, `synthetic-eval.docx`, `synthetic-eval.pptx`).
+- `src/` — Stage A (`pdfjs-dist@6.5.438` + `@napi-rs/canvas@1.2.1`), shared geometry & deterministic visual-region detector, synthetic fixture generator, PDF.js safety tests, metrics aggregator, `src/exp06/` (EXP-06 Gemini API proof of concept, mock harness, cache, and reliability tests), `src/exp07/` (EXP-07 unified schema, hybrid PDF pipeline, CLI), and `src/exp08/` (EXP-08 bounded OOXML security core, native DOCX/PPTX adapters, multi-format dispatcher, and Office/security tests).
 - `python/` — Stage B (`pymupdf==2.2`) reference extractor & safety tests; Stage C (`docling==2.156.0` CPU-only, OCR=off) model prefetcher, extractor, and safety tests.
-- `outputs/` — Generated reference renders, color-coded annotated overlays, region crops, full-page fallbacks, `extraction.json`, `benchmark-summary.json`, safety reports, `metrics-summary.json`, and `outputs/exp06/` (dry-run manifest, mock/live results, reliability report, local cache).
+- `outputs/` — Generated reference renders, color-coded annotated overlays, region crops, full-page fallbacks, `extraction.json`, `benchmark-summary.json`, safety reports, `metrics-summary.json`, `outputs/exp06/`, `outputs/exp07/`, and `outputs/exp08/` (DOCX/PPTX unified outputs & test summaries).
 - `experiment-report.md` — Full EXP-05 evaluation report (Sections A–N).
 - `experiment-06-report.md` — Full EXP-06 / EXP-06B targeted Gemini API, live results & post-inference evaluation report.
 - `experiment-07-report.md` — Full EXP-07 combined hybrid PDF ingestion prototype report (Sections A–L).
+- `experiment-08-report.md` — Full EXP-08 native DOCX & PPTX ingestion adapters report (Sections A–L).
 
 ## Reproduction Steps
 
@@ -163,3 +164,36 @@ pnpm run exp07:test
 # Run full local corpus evaluation (pure native + synthetic + 4 real PDFs, 0 external calls)
 pnpm run exp07:corpus
 ```
+
+## EXP-08: Native DOCX and PPTX Ingestion Adapters
+
+EXP-08 extends the unified ingestion pipeline (`src/exp07/cli.ts` / `ingestDocumentHybrid`) to accept **PDF**, **DOCX**, and **PPTX** using a minimal zero-dependency OOXML stack (`fflate@0.8.3` + `@xmldom/xmldom@0.9.12`) with strict streaming ZIP/XML security bounds, honest non-fabricated provenance, and zero external network calls.
+
+### 1. Generate Synthetic Fixtures & Run Automated Office/Security Tests
+
+```powershell
+# Generate deterministic synthetic DOCX & PPTX fixtures + expected JSONs
+pnpm run exp08:generate-fixtures
+
+# Run all 9 Office adapter, unified integration, replay non-fabrication, and 13-control OOXML security tests (0 external calls)
+pnpm run exp08:test
+```
+
+### 2. Unified Multi-Format CLI Usage (`.pdf`, `.docx`, `.pptx`)
+
+Format routing uses magic bytes and OOXML package structure rather than trusting file extensions:
+
+```powershell
+pnpm run build
+
+# Native DOCX ingestion (headings, lists, merged tables, OMML math, embedded assets, auxiliary separation)
+node dist/exp07/cli.js --file "fixtures/synthetic-eval.docx" --mode native-only --out outputs/exp08
+
+# Native PPTX ingestion (sldIdLst slide order, master exclusion, tables, XML charts, logo suppression, speaker notes)
+node dist/exp07/cli.js --file "fixtures/synthetic-eval.pptx" --mode native-only --out outputs/exp08
+
+# Deterministic mock-hybrid on Office embedded raster images (mock blocks tagged isMockDerived=true)
+node dist/exp07/cli.js --file "fixtures/synthetic-eval.docx" --mode mock-hybrid --out outputs/exp08
+```
+
+DOCX and PPTX outputs are written to `outputs/exp08/<slug>-docx-<mode>/` and `outputs/exp08/<slug>-pptx-<mode>/` (`unified-source.json`, `asset-manifest.json`, and `office-assets/`).
