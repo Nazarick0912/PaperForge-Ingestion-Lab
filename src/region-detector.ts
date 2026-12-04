@@ -15,6 +15,7 @@ import type {
   PageRouting,
   ProposedVisualRegion,
   TableCandidate,
+  UnsupportedVisualOperatorRecord,
   VectorDrawingCandidate,
   VisualRegionKind,
 } from "./schema.js";
@@ -35,6 +36,7 @@ export interface PageVisualInputs {
   embeddedImages: EmbeddedImageCandidate[];
   vectorPrimitives: RawVectorPrimitive[];
   externalTables?: TableCandidate[];
+  unsupportedVisualOperators?: UnsupportedVisualOperatorRecord[];
   nonWhitePixelFraction?: number;
 }
 
@@ -54,8 +56,14 @@ const CAPTION_REGEX =
 
 const MATH_SYMBOL_REGEX = /[∫∑∏√±×÷≤≥≠≈≡∞∂∇α-ωΑ-Ω→←↔⇒⇔∈∉⊂⊃∪∩∀∃°∠⊥∥]/g;
 
-function quantizeSignature(b: NormalizedBBox, kind: string): string {
+function quantizeSignature(b: NormalizedBBox, kind: string, contentHash?: string): string {
   const q = (v: number) => Math.round(v * 50); // 2% grid quantization
+  const pos = `${kind}:${q(b.x0)},${q(b.y0)},${q(b.x1)},${q(b.y1)}`;
+  return contentHash ? `${pos}#${contentHash}` : pos;
+}
+
+function quantizePositionOnly(b: NormalizedBBox, kind: string): string {
+  const q = (v: number) => Math.round(v * 50);
   return `${kind}:${q(b.x0)},${q(b.y0)},${q(b.x1)},${q(b.y1)}`;
 }
 
@@ -296,6 +304,26 @@ function clusterVectorPrimitives(
       continue;
     }
 
+    // EXP-06 inline math accent check:
+    // Tiny vector primitive (e.g., 12x1.2 pt overbar on X-bar, vector hat/tilde/arrow)
+    // sitting directly above or overlapping a native text line must NOT produce a tiny isolated micro-crop;
+    // preserve original coords and tag for contextual line/expression expansion.
+    let isInlineMathAccent = false;
+    if (prims.length <= 2 && w <= 0.032 && h <= 0.012 && !isFractionBar) {
+      const adjacentMathLine = textBlocks.find((tb) => {
+        const horizClose = tb.bbox.x0 - 0.015 <= bbox.x1 && tb.bbox.x1 + 0.015 >= bbox.x0;
+        const aboveOrInside =
+          (tb.bbox.y0 >= bbox.y0 - 0.012 && tb.bbox.y0 - bbox.y1 <= 0.016) ||
+          bboxOverlapRatioOfFirst(bbox, tb.bbox) >= 0.2;
+        return horizClose && aboveOrInside;
+      });
+      if (adjacentMathLine) {
+        isInlineMathAccent = true;
+        notes.push("inline-math-accent-expanded-to-line");
+        notes.push(`raw-accent-bbox(${bbox.x0},${bbox.y0},${bbox.x1},${bbox.y1})`);
+      }
+    }
+
     // Check if cluster is a series of blank answer writing lines (many equal-width horizontal lines, no vertical lines, no text inside)
     const distinctH = countDistinctLevels(hLinesY, 0.008);
     const distinctV = countDistinctLevels(vLinesX, 0.008);
@@ -436,13 +464,17 @@ export function detectDocumentVisualRegions(
   });
 
   // Step 2: Cross-page repeated decorative element detection (only for multi-page docs >= 3 pages)
+  // EXP-06 policy: For embedded images, require BOTH repeated position AND matching visual contentHash
+  // (when available) before suppressing as decorative. Distinct images at a repeated margin slot are
+  // retained conservatively as `uncertain` instead of being silently dropped.
   if (totalPages >= 3) {
     const sigPageCounts = new Map<string, Set<number>>();
-    const registerSig = (sig: string, pageNum: number) => {
-      let s = sigPageCounts.get(sig);
+    const posOnlyPageCounts = new Map<string, Set<number>>();
+    const registerMap = (map: Map<string, Set<number>>, key: string, pageNum: number) => {
+      let s = map.get(key);
       if (!s) {
         s = new Set<number>();
-        sigPageCounts.set(sig, s);
+        map.set(key, s);
       }
       s.add(pageNum);
     };
@@ -450,12 +482,13 @@ export function detectDocumentVisualRegions(
     for (const p of perPageData) {
       for (const img of p.images) {
         if (!img.isFullPageCandidate && (bboxArea(img.bbox) <= 0.08 || isNearEdgeMargin(img.bbox))) {
-          registerSig(quantizeSignature(img.bbox, "img"), p.input.pageNumber);
+          registerMap(sigPageCounts, quantizeSignature(img.bbox, "img", img.contentHash), p.input.pageNumber);
+          registerMap(posOnlyPageCounts, quantizePositionOnly(img.bbox, "img"), p.input.pageNumber);
         }
       }
       for (const vec of p.vectorCandidates) {
         if (!vec.isGridLike && (bboxArea(vec.bbox) <= 0.08 || isNearEdgeMargin(vec.bbox))) {
-          registerSig(quantizeSignature(vec.bbox, "vec"), p.input.pageNumber);
+          registerMap(sigPageCounts, quantizeSignature(vec.bbox, "vec"), p.input.pageNumber);
         }
       }
     }
@@ -463,11 +496,26 @@ export function detectDocumentVisualRegions(
     const repeatThreshold = Math.max(3, Math.ceil(totalPages * 0.45));
     for (const p of perPageData) {
       for (const img of p.images) {
-        const sig = quantizeSignature(img.bbox, "img");
-        const pagesHit = sigPageCounts.get(sig)?.size ?? 0;
-        if (pagesHit >= repeatThreshold && (bboxArea(img.bbox) <= 0.08 || isNearEdgeMargin(img.bbox))) {
+        if (img.isFullPageCandidate) continue;
+        const smallOrMargin = bboxArea(img.bbox) <= 0.08 || isNearEdgeMargin(img.bbox);
+        if (!smallOrMargin) continue;
+        const contentKey = quantizeSignature(img.bbox, "img", img.contentHash);
+        const posKey = quantizePositionOnly(img.bbox, "img");
+        const contentHits = sigPageCounts.get(contentKey)?.size ?? 0;
+        const posHits = posOnlyPageCounts.get(posKey)?.size ?? 0;
+
+        if (contentHits >= repeatThreshold) {
           img.isDecorativeCandidate = true;
-          img.notes.push(`repeated-across-${pagesHit}-of-${totalPages}-pages`);
+          img.notes.push(
+            img.contentHash
+              ? `repeated-content-and-position-across-${contentHits}-of-${totalPages}-pages(hash=${img.contentHash.slice(0, 8)})`
+              : `repeated-position-across-${contentHits}-of-${totalPages}-pages`
+          );
+        } else if (img.contentHash && posHits >= repeatThreshold) {
+          img.isDecorativeCandidate = false;
+          img.notes.push(
+            `distinct-image-at-repeated-slot(posHits=${posHits},contentHits=${contentHits},hash=${img.contentHash.slice(0, 8)}); retained-conservatively-as-uncertain`
+          );
         }
       }
       for (const vec of p.vectorCandidates) {
@@ -527,6 +575,11 @@ export function detectDocumentVisualRegions(
 
     // Check full-page-vision (scanned / image-only page or outlined text with no text layer)
     if (hasFullPageImage && textQuality.nonWsChars < 50) {
+      for (const img of nonDecorativeImages) {
+        if (img.lowResolutionWarning) {
+          limitations.push(`${img.id}: ${img.lowResolutionWarning}`);
+        }
+      }
       routingReasons.push(
         `Full-page raster coverage (totalRasterArea=${totalRasterArea.toFixed(2)}) with negligible native text (${textQuality.nonWsChars} non-whitespace chars).`
       );
@@ -582,6 +635,8 @@ export function detectDocumentVisualRegions(
     // Build proposed visual regions by merging overlapping/adjacent non-decorative candidates
     interface Seed {
       bbox: NormalizedBBox;
+      originalBbox?: NormalizedBBox;
+      expansionNotes: string[];
       kind: VisualRegionKind;
       ids: string[];
       reasons: string[];
@@ -591,21 +646,32 @@ export function detectDocumentVisualRegions(
     const seeds: Seed[] = [];
 
     for (const img of p.images) {
+      if (img.lowResolutionWarning) {
+        limitations.push(`${img.id}: ${img.lowResolutionWarning}`);
+      }
       if (img.isDecorativeCandidate) {
         seeds.push({
           bbox: img.bbox,
+          expansionNotes: [],
           kind: "decorative",
           ids: [img.id],
           reasons: img.notes.length > 0 ? img.notes : ["Marked as decorative image candidate"],
           isDecorative: true,
         });
       } else {
+        const isDistinctAtRepeatedSlot = img.notes.some((n) => n.includes("distinct-image-at-repeated-slot"));
         seeds.push({
           bbox: img.bbox,
-          kind: img.isFullPageCandidate ? "full-page" : "embedded-image",
+          expansionNotes: [],
+          kind: img.isFullPageCandidate
+            ? "full-page"
+            : isDistinctAtRepeatedSlot
+              ? "uncertain"
+              : "embedded-image",
           ids: [img.id],
           reasons: [
-            `Embedded raster image (${img.pixelWidth ?? "?"}x${img.pixelHeight ?? "?"} px, normArea=${bboxArea(img.bbox).toFixed(3)})`,
+            `Embedded raster image (${img.pixelWidth ?? "?"}x${img.pixelHeight ?? "?"} px, nativeDpi=${img.effectiveNativeDpi ?? "?"}, normArea=${bboxArea(img.bbox).toFixed(3)})`,
+            ...img.notes,
           ],
           isDecorative: false,
         });
@@ -615,6 +681,7 @@ export function detectDocumentVisualRegions(
     for (const tbl of p.tables) {
       seeds.push({
         bbox: tbl.bbox,
+        expansionNotes: [],
         kind: "table",
         ids: [tbl.id],
         reasons: [`Table candidate via ${tbl.source}${tbl.confidenceNote ? `: ${tbl.confidenceNote}` : ""}`],
@@ -633,6 +700,7 @@ export function detectDocumentVisualRegions(
       if (vec.isDecorativeCandidate) {
         seeds.push({
           bbox: vec.bbox,
+          expansionNotes: [],
           kind: "decorative",
           ids: [vec.id],
           reasons: vec.notes ?? ["Marked as decorative vector candidate"],
@@ -642,8 +710,42 @@ export function detectDocumentVisualRegions(
       }
       const isCalloutOnly = vec.notes?.includes("shaded-text-box-or-callout") ?? false;
       const isFraction = vec.notes?.includes("fraction-bar-with-stacked-text") ?? false;
+      const isInlineAccent = vec.notes?.includes("inline-math-accent-expanded-to-line") ?? false;
+
+      if (isInlineAccent) {
+        // Expand tiny math accent primitive to enclosing text line(s) for contextual crop,
+        // preserving originalBbox explicitly.
+        let ctxBBox = vec.bbox;
+        const matchedLines: string[] = [];
+        for (const tb of p.input.nativeTextBlocks) {
+          const horizClose = tb.bbox.x0 - 0.015 <= vec.bbox.x1 && tb.bbox.x1 + 0.015 >= vec.bbox.x0;
+          const aboveOrInside =
+            (tb.bbox.y0 >= vec.bbox.y0 - 0.012 && tb.bbox.y0 - vec.bbox.y1 <= 0.016) ||
+            bboxOverlapRatioOfFirst(vec.bbox, tb.bbox) >= 0.2;
+          if (horizClose && aboveOrInside) {
+            ctxBBox = unionBBox(ctxBBox, tb.bbox);
+            matchedLines.push(tb.text.slice(0, 60));
+          }
+        }
+        seeds.push({
+          bbox: ctxBBox,
+          originalBbox: vec.bbox,
+          expansionNotes: [
+            `Expanded inline math accent (${vec.id}, raw ${bboxWidth(vec.bbox).toFixed(4)}x${bboxHeight(vec.bbox).toFixed(4)}) to enclosing text line context: "${matchedLines.join(" / ")}"`,
+          ],
+          kind: "equation-candidate",
+          ids: [vec.id],
+          reasons: [
+            "Tiny vector math accent (e.g. overbar/hat) adjacent to text; expanded to full expression/line context rather than emitting isolated micro-crop",
+          ],
+          isDecorative: false,
+        });
+        continue;
+      }
+
       seeds.push({
         bbox: vec.bbox,
+        expansionNotes: [],
         kind: isFraction ? "equation-candidate" : isCalloutOnly ? "uncertain" : "vector-graphic",
         ids: [vec.id],
         reasons: [
@@ -667,7 +769,12 @@ export function detectDocumentVisualRegions(
     for (let i = 0; i < activeSeeds.length; i++) {
       if (used[i]) continue;
       used[i] = true;
-      let cur = { ...activeSeeds[i]!, ids: [...activeSeeds[i]!.ids], reasons: [...activeSeeds[i]!.reasons] };
+      let cur: Seed = {
+        ...activeSeeds[i]!,
+        ids: [...activeSeeds[i]!.ids],
+        reasons: [...activeSeeds[i]!.reasons],
+        expansionNotes: [...activeSeeds[i]!.expansionNotes],
+      };
       let changed = true;
       while (changed) {
         changed = false;
@@ -677,6 +784,12 @@ export function detectDocumentVisualRegions(
           if (bboxesCloseOrOverlap(cur.bbox, other.bbox, 0.015, 0.015)) {
             used[j] = true;
             cur.bbox = unionBBox(cur.bbox, other.bbox);
+            if (!cur.originalBbox && other.originalBbox) {
+              cur.originalBbox = other.originalBbox;
+            } else if (cur.originalBbox && other.originalBbox) {
+              cur.originalBbox = unionBBox(cur.originalBbox, other.originalBbox);
+            }
+            cur.expansionNotes.push(...other.expansionNotes);
             cur.ids.push(...other.ids);
             cur.reasons.push(...other.reasons);
             if (cur.kind !== other.kind) {
@@ -750,6 +863,8 @@ export function detectDocumentVisualRegions(
         id: `${docSlug}-p${String(pageNum).padStart(2, "0")}-r${String(rCounter).padStart(2, "0")}-${seed.kind}`,
         kind: seed.kind,
         bbox: regionBBox,
+        originalBbox: seed.originalBbox,
+        expansionNotes: seed.expansionNotes.length > 0 ? seed.expansionNotes : undefined,
         includedForVision: true,
         isDecorative: false,
         reasons: seed.reasons,
@@ -775,7 +890,8 @@ export function detectDocumentVisualRegions(
     const activeRegions = proposedRegions.filter((r) => r.includedForVision);
     const totalActiveRegionArea = activeRegions.reduce((acc, r) => acc + bboxArea(r.bbox), 0);
 
-    // Check text corruption or heavy math-layout fragmentation -> native-plus-full-page
+    // Check text corruption, unsupported visual operators, or heavy math-layout fragmentation -> native-plus-full-page
+    const unsupportedOps = p.input.unsupportedVisualOperators ?? [];
     const severeTextCorruption =
       textQuality.corruptedCharCount >= 8 || textQuality.corruptedRatio >= 0.03;
     const heavyFragmentedMath =
@@ -783,7 +899,16 @@ export function detectDocumentVisualRegions(
 
     let pageRouting: PageRouting;
 
-    if (severeTextCorruption) {
+    if (unsupportedOps.length > 0) {
+      const opSummary = unsupportedOps.map((o) => `${o.opName}(x${o.count})`).join(", ");
+      pageRouting = textQuality.nonWsChars >= 20 ? "native-plus-full-page" : "full-page-vision";
+      routingReasons.push(
+        `Unsupported visual PDF operator(s) detected [${opSummary}]; escalating to ${pageRouting} so unlocated visual content is not missed.`
+      );
+      limitations.push(
+        `Page contains visual PDF operator(s) not geometrically localized by the lightweight detector: ${opSummary}.`
+      );
+    } else if (severeTextCorruption) {
       pageRouting = "native-plus-full-page";
       routingReasons.push(
         `Detected corrupted/PUA glyphs in native text (${textQuality.corruptedCharCount} chars, ${(textQuality.corruptedRatio * 100).toFixed(1)}%); full-page visual fallback recommended.`

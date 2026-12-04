@@ -38,6 +38,11 @@ export interface EmbeddedImageCandidate {
   rawBbox?: RawBBox;
   pixelWidth?: number;
   pixelHeight?: number;
+  nativeDpiX?: number;
+  nativeDpiY?: number;
+  effectiveNativeDpi?: number;
+  lowResolutionWarning?: string;
+  contentHash?: string;
   objectKey?: string;
   isFullPageCandidate: boolean;
   isDecorativeCandidate: boolean;
@@ -87,12 +92,16 @@ export interface CropArtifactRef {
   pixelWidth: number;
   pixelHeight: number;
   dpi: number;
+  nativeSourceDpi?: number;
+  upscaledFromNative?: boolean;
 }
 
 export interface ProposedVisualRegion {
   id: string;
   kind: VisualRegionKind;
   bbox: NormalizedBBox;
+  originalBbox?: NormalizedBBox;
+  expansionNotes?: string[];
   includedForVision: boolean;
   isDecorative: boolean;
   reasons: string[];
@@ -115,6 +124,16 @@ export interface PageArtifacts {
   fullPageFallbackPath?: string;
   referenceImageWidth?: number;
   referenceImageHeight?: number;
+  fullPageFallbackWidth?: number;
+  fullPageFallbackHeight?: number;
+  fullPageFallbackDpi?: number;
+  fullPageNativeSourceDpi?: number;
+}
+
+export interface UnsupportedVisualOperatorRecord {
+  opCode: number;
+  opName: string;
+  count: number;
 }
 
 export interface PageExtractionResult {
@@ -129,6 +148,7 @@ export interface PageExtractionResult {
   vectorDrawingCandidates: VectorDrawingCandidate[];
   tableCandidates: TableCandidate[];
   proposedVisualRegions: ProposedVisualRegion[];
+  unsupportedVisualOperators?: UnsupportedVisualOperatorRecord[];
   pageRouting: PageRouting;
   routingReasons: string[];
   limitations: string[];

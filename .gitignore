@@ -12,6 +12,11 @@ fixtures/*.pdf
 outputs/
 tmp/
 
+# Secrets & local environment overrides
+.env
+.env.*
+!.env.example
+
 # Logs & OS artifacts
 *.log
 .DS_Store
