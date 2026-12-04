@@ -10,7 +10,11 @@
     "generate:synthetic": "tsc && node dist/generate-synthetic.js",
     "run:pdfjs": "tsc && node dist/run-pdfjs.js",
     "test:safety": "tsc && node dist/test-safety-pdfjs.js",
-    "metrics:aggregate": "tsc && node dist/aggregate-metrics.js"
+    "metrics:aggregate": "tsc && node dist/aggregate-metrics.js",
+    "exp06:dry-run": "tsc && node dist/exp06/run-exp06.js --mode dry-run",
+    "exp06:mock": "tsc && node dist/exp06/run-exp06.js --mode mock",
+    "exp06:live": "tsc && node dist/exp06/run-exp06.js --mode live --verify-models",
+    "exp06:test-reliability": "tsc && node dist/exp06/test-reliability.js"
   },
   "engines": {
     "node": ">=24.0.0"

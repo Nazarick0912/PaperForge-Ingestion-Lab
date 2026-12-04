@@ -1,0 +1,132 @@
+{
+  "schemaVersion": "exp06-reference-v1",
+  "sourceDocument": "synthetic-eval.pdf",
+  "sourceDocumentSha256": "d7e9fd82652d30ab256d2b03e37058bba8ffb80f314896b88a6d9ed2b624990f",
+  "authoredBeforeLiveInference": true,
+  "cases": [
+    {
+      "caseId": "case-1-diagram",
+      "title": "Embedded raster physics free-body diagram with nearby explanatory text and caption",
+      "pageNumber": 3,
+      "regionId": "synthetic-eval-p03-r01-embedded-image",
+      "targetInstruction": "Extract the embedded physics free-body force diagram on an inclined plane and its caption 'Figure 1: Free-body diagram on a 25-degree incline.' in the middle-left of page 3. Do not treat the decorative 'PF LAB' corner badge as the target visual.",
+      "expectedClassification": "diagram",
+      "expectedLabels": [
+        "m = 5kg",
+        "mg",
+        "N",
+        "F_app",
+        "theta = 25 deg",
+        "Figure 1: Free-body diagram on a 25-degree incline."
+      ],
+      "expectedComponents": [
+        "inclined plane wedge",
+        "block (m = 5kg)",
+        "weight force vector (mg)",
+        "normal force vector (N)",
+        "applied force vector (F_app)"
+      ],
+      "expectedRelationships": [
+        "mg points vertically downward from the block",
+        "N points perpendicular (up-left) from the inclined plane",
+        "F_app points parallel up-right along the inclined plane",
+        "block rests on the 25-degree inclined plane"
+      ],
+      "contextOnlyFacts": [
+        "frictionless incline",
+        "F_app = 30 N"
+      ]
+    },
+    {
+      "caseId": "case-2-flowchart",
+      "title": "Vector-only ingestion pipeline flowchart with connected nodes and retry branch",
+      "pageNumber": 4,
+      "regionId": "synthetic-eval-p04-r01-vector-graphic",
+      "targetInstruction": "Extract the 4-box vertical vector flowchart with directional arrows, its right-side 'retry' feedback loop, and its caption 'Figure 2: Vector-only ingestion flowchart.' on page 4.",
+      "expectedClassification": "flowchart",
+      "expectedLabels": [
+        "1. Load PDF Snapshot",
+        "2. Extract Text & Ops",
+        "3. Group Visual Regions",
+        "4. Emit Routing Plan",
+        "retry",
+        "Figure 2: Vector-only ingestion flowchart."
+      ],
+      "expectedComponents": [
+        "1. Load PDF Snapshot",
+        "2. Extract Text & Ops",
+        "3. Group Visual Regions",
+        "4. Emit Routing Plan"
+      ],
+      "expectedRelationships": [
+        "1. Load PDF Snapshot -> 2. Extract Text & Ops",
+        "2. Extract Text & Ops -> 3. Group Visual Regions",
+        "3. Group Visual Regions -> 4. Emit Routing Plan",
+        "3. Group Visual Regions -> 2. Extract Text & Ops (retry)"
+      ],
+      "contextOnlyFacts": [
+        "strictly of PDF vector paths and native node labels"
+      ]
+    },
+    {
+      "caseId": "case-3-table",
+      "title": "4x5 vector-ruled experimental yield table with exact numeric values",
+      "pageNumber": 5,
+      "regionId": "synthetic-eval-p05-r01-table",
+      "targetInstruction": "Extract the 4-column, 5-row vector-ruled table and its caption 'Table 1: Experimental yield measurements under controlled conditions.' on page 5, preserving exact cell display strings.",
+      "expectedClassification": "table",
+      "expectedLabels": [
+        "Table 1: Experimental yield measurements under controlled conditions."
+      ],
+      "expectedTable": {
+        "headers": [
+          "Condition",
+          "Temp (C)",
+          "Pressure (kPa)",
+          "Yield (%)"
+        ],
+        "rows": [
+          ["Baseline A", "20.0", "101.3", "84.2"],
+          ["Elevated B", "45.5", "118.6", "91.7"],
+          ["Catalyst C", "45.5", "101.3", "96.4"],
+          ["Control D", "15.0", "98.0", "72.8"]
+        ]
+      },
+      "contextOnlyFacts": [
+        "summarizes laboratory measurements across four test conditions"
+      ]
+    },
+    {
+      "caseId": "case-4-equation",
+      "title": "Rasterized Gaussian integral mathematical expression (Part A of multi-equation page)",
+      "pageNumber": 6,
+      "regionId": "synthetic-eval-p06-r01-embedded-image",
+      "targetInstruction": "Page 6 contains two separate mathematical expressions (Part A upper box and Part B lower box). Extract ONLY the FIRST (upper) mathematical expression box in Part A (the rasterized Gaussian integral equation). Do not extract the lower Part B quadratic formula.",
+      "expectedClassification": "equation",
+      "expectedLabels": [
+        "Re(α) > 0"
+      ],
+      "expectedEquation": {
+        "canonicalLatex": "\\int_{0}^{\\infty} e^{-\\alpha x^{2}}\\,dx = \\frac{\\sqrt{\\pi}}{2\\sqrt{\\alpha}}, \\quad \\operatorname{Re}(\\alpha) > 0",
+        "requiredSymbols": [
+          "\\int",
+          "0",
+          "\\infty",
+          "e",
+          "-\\alpha",
+          "x",
+          "2",
+          "dx",
+          "=",
+          "\\sqrt{\\pi}",
+          "2\\sqrt{\\alpha}",
+          "Re",
+          "> 0"
+        ]
+      },
+      "contextOnlyFacts": [
+        "Part A: Evaluate the Gaussian integral shown in the embedded formula image"
+      ]
+    }
+  ]
+}
