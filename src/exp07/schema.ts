@@ -171,19 +171,65 @@ export interface PageRoutingDecision {
 
 export type ExtractionOrigin =
   | "native-pdf-text"
+  | "native-docx-xml"
+  | "native-docx-omml"
+  | "native-pptx-xml"
+  | "native-pptx-chart"
   | "recorded-live-vision-replay"
   | "mock-vision-synthetic"
   | "unresolved-visual-asset";
+
+export type DocumentFormatMime =
+  | "application/pdf"
+  | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  | "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
+export type SourceLocation =
+  | {
+      format: "pdf";
+      physicalPageNumber: number;
+    }
+  | {
+      format: "docx";
+      structuralId: string;
+      section:
+        | "body"
+        | "header"
+        | "footer"
+        | "comment"
+        | "footnote"
+        | "endnote"
+        | "floating-textbox";
+      bodyOrderIndex?: number;
+      bodyParagraphIndex?: number;
+    }
+  | {
+      format: "pptx";
+      slideNumber: number;
+      slidePartPath: string;
+      shapeId?: string;
+      shapeName?: string;
+      section: "slide-body" | "speaker-notes";
+    };
 
 export interface VisualAssetRecord {
   assetId: string;
   documentId: string;
   documentSha256: string;
-  physicalPageNumber: number;
+  /** Physical 1-based page number for PDF ONLY; null for DOCX/PPTX (use sourceLocation). */
+  physicalPageNumber: number | null;
+  sourceLocation?: SourceLocation;
   regionId: string;
   visualKind: VisualRegionKind;
-  assetKind: "region-crop" | "full-page-fallback" | "full-page-render";
+  assetKind: "region-crop" | "full-page-fallback" | "full-page-render" | "embedded-media";
   relativePath: string;
+  mimeType?: string;
+  relationshipId?: string;
+  sourcePartPath?: string;
+  placement?: string;
+  associatedCaption?: string | null;
+  emuDimensions?: { widthEmu: number | null; heightEmu: number | null };
+  supportedForMultimodalVision?: boolean;
   imageSha256: string | null;
   pixelWidth: number;
   pixelHeight: number;
@@ -191,7 +237,7 @@ export interface VisualAssetRecord {
   dpi: number | null;
   nativeSourceDpi: number | null;
   upscaledFromNative: boolean | null;
-  normalizedBbox: NormalizedBBox;
+  normalizedBbox: NormalizedBBox | null;
   originalBbox?: NormalizedBBox;
   expansionNotes?: string[];
   filePresent: boolean;
@@ -201,11 +247,20 @@ export interface BlockProvenance {
   documentId: string;
   documentFilename: string;
   documentSha256: string;
-  physicalPageNumber: number;
-  normalizedBbox: NormalizedBBox;
-  coordinateGranularity: "text-block" | "region-crop" | "full-page";
+  /** Physical 1-based page number for PDF ONLY; null for DOCX/PPTX (never fabricated). */
+  physicalPageNumber: number | null;
+  sourceLocation?: SourceLocation;
+  normalizedBbox: NormalizedBBox | null;
+  coordinateGranularity:
+    | "text-block"
+    | "region-crop"
+    | "full-page"
+    | "docx-structural"
+    | "slide-shape"
+    | "slide-level";
   regionId: string | null;
   assetId: string | null;
+  relationshipId?: string | null;
   imageSha256: string | null;
   origin: ExtractionOrigin;
   provider: string;
@@ -222,7 +277,9 @@ export interface BlockProvenance {
 export interface BaseContentBlock {
   blockId: string;
   orderIndex: number;
-  physicalPageNumber: number;
+  /** Physical 1-based page number for PDF ONLY; null for DOCX/PPTX. */
+  physicalPageNumber: number | null;
+  sourceLocation?: SourceLocation;
   provenance: BlockProvenance;
 }
 
@@ -231,6 +288,30 @@ export interface NativeTextContentBlock extends BaseContentBlock {
   text: string;
   fontSizePt?: number;
   fontName?: string;
+  structuralRole?:
+    | "title"
+    | "heading"
+    | "paragraph"
+    | "list-item"
+    | "caption"
+    | "header"
+    | "footer"
+    | "comment"
+    | "footnote"
+    | "endnote"
+    | "speaker-notes"
+    | "floating-textbox"
+    | "body"
+    | "shape-text"
+    | "grouped-shape-text";
+  headingLevel?: number;
+  listInfo?: {
+    listId: string;
+    level: number;
+    format: string;
+    marker?: string;
+  };
+  isAuxiliary?: boolean;
 }
 
 export interface VisuallyRecoveredTextContentBlock extends BaseContentBlock {
@@ -239,9 +320,26 @@ export interface VisuallyRecoveredTextContentBlock extends BaseContentBlock {
   deduplicatedLineCount: number;
 }
 
+export interface UnifiedTableCell {
+  displayText: string;
+  status: "present" | "blank" | "missing" | "unreadable";
+  rowSpan?: number;
+  colSpan?: number;
+  structuralId?: string;
+}
+
+export interface UnifiedTableData {
+  caption: string | null;
+  headers: string[];
+  /** Preserved with colSpan/rowSpan when the header row itself contains merged cells. */
+  headerCells?: UnifiedTableCell[];
+  rows: UnifiedTableCell[][];
+  hasMergedCells?: boolean;
+}
+
 export interface TableContentBlock extends BaseContentBlock {
   blockType: "table";
-  table: z.infer<typeof ExtractedTableSchema>;
+  table: UnifiedTableData;
 }
 
 export interface MathematicalExpressionContentBlock extends BaseContentBlock {
@@ -278,7 +376,11 @@ export type UnresolvedVisualReasonCode =
   | "validation-failed"
   | "missing-visual-asset"
   | "cancelled-or-budget-stopped"
-  | "preflight-rejected";
+  | "preflight-rejected"
+  | "unsupported-ooxml-visual"
+  | "unsupported-media-format"
+  | "external-media-blocked"
+  | "oversized-image";
 
 export interface UnresolvedVisualContentBlock extends BaseContentBlock {
   blockType: "unresolved-visual";
@@ -376,14 +478,41 @@ export interface IngestionProcessingMetrics {
   }>;
 }
 
+export interface UnifiedSlideResult {
+  slideNumber: number;
+  slidePartPath: string;
+  slideRelationshipId: string;
+  slideStatus:
+    | "native-complete"
+    | "hybrid-complete"
+    | "blank-slide"
+    | "partial-unresolved"
+    | "mock-derived";
+  nativeBlockCount: number;
+  visualCandidateCount: number;
+  decorativeSuppressedCount: number;
+  resolvedVisualCount: number;
+  unresolvedVisualCount: number;
+  mockVisualCount: number;
+  replayedVisualCount: number;
+  assetIds: string[];
+  blocks: UnifiedContentBlock[];
+  speakerNotesBlock: NativeTextContentBlock | null;
+  warnings: string[];
+}
+
 export interface UnifiedDocumentResult {
   schemaVersion: typeof EXP07_DOCUMENT_SCHEMA_VERSION;
   documentId: string;
   originalFilename: string;
   fileHashSha256: string;
   fileSizeBytes: number;
-  documentFormat: "application/pdf";
-  physicalPageCount: number;
+  documentFormat: DocumentFormatMime;
+  /** Physical page count for PDF ONLY; null for flow-based DOCX and slide-based PPTX. */
+  physicalPageCount: number | null;
+  slideCount?: number;
+  docxBodyElementCount?: number;
+  paragraphNumberingConvention?: string;
   executionMode: IngestionMode;
   containsMockDerivedContent: boolean;
   containsRecordedReplayContent: boolean;
@@ -398,8 +527,13 @@ export interface UnifiedDocumentResult {
     replaySourcePath: string | null;
   };
   generatedAt: string;
+  /** PDF pages (populated for PDF; empty array for DOCX/PPTX). */
   pages: UnifiedPageResult[];
-  /** Document-level ordered blocks (strictly ordered by physicalPageNumber, then block orderIndex). */
+  /** PPTX slides in presentation order (populated for PPTX). */
+  slides?: UnifiedSlideResult[];
+  /** DOCX auxiliary content (headers, footers, comments, footnotes, floating text boxes) kept strictly separate from body. */
+  auxiliaryBlocks?: UnifiedContentBlock[];
+  /** Document-level ordered main content blocks. */
   orderedBlocks: UnifiedContentBlock[];
   visualAssets: VisualAssetRecord[];
   normalizationDecisions: NormalizationDecision[];

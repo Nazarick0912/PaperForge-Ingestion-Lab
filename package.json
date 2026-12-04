@@ -17,7 +17,9 @@
     "exp06:test-reliability": "tsc && node dist/exp06/test-reliability.js",
     "exp07:ingest": "tsc && node dist/exp07/cli.js",
     "exp07:test": "tsc && node dist/exp07/test-pipeline.js",
-    "exp07:corpus": "tsc && node dist/exp07/run-corpus.js"
+    "exp07:corpus": "tsc && node dist/exp07/run-corpus.js",
+    "exp08:generate-fixtures": "tsc && node dist/exp08/generate-office-fixtures.js",
+    "exp08:test": "tsc && node dist/exp08/test-office.js"
   },
   "engines": {
     "node": ">=24.0.0"
@@ -25,6 +27,8 @@
   "dependencies": {
     "@google/genai": "3.7.0",
     "@napi-rs/canvas": "1.2.1",
+    "@xmldom/xmldom": "0.9.12",
+    "fflate": "0.8.3",
     "pdfjs-dist": "6.5.438",
     "zod": "4.6.7"
   },

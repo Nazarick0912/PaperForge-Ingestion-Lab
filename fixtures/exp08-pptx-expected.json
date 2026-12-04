@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "exp08-pptx-expected-v1",
+  "filename": "synthetic-eval.pptx",
+  "fileHashSha256": "ba25e7c8ffce0baa77b7a3312c758d225779ac2574f8b788074b990101bb1024",
+  "expectedSlideCount": 6,
+  "expectedSlideSequence": [
+    {
+      "slideNumber": 1,
+      "partPath": "ppt/slides/slide1.xml",
+      "title": "PaperForge EXP-08 Synthetic Presentation",
+      "speakerNotes": "Speaker note for Slide 1: Emphasize SI units before advancing."
+    },
+    {
+      "slideNumber": 2,
+      "partPath": "ppt/slides/slide3.xml",
+      "title": "Slide 2 (Reordered slide3.xml): Diagram and Table",
+      "hasDiagramImageSha256": "84cf320ea938390cd2d100aafe0716f31f25cc5ee8c68ef2db7aee53e84b92c0",
+      "tableHeaders": [
+        "Trial",
+        "Conditions (C / kPa)",
+        "Yield (%)"
+      ],
+      "tableHeaderColSpan": 2,
+      "speakerNotes": "Speaker note for Slide 2: Compare Baseline A (84.2%) against Control D (72.8%)."
+    },
+    {
+      "slideNumber": 3,
+      "partPath": "ppt/slides/slide2.xml",
+      "title": "Slide 3 (Reordered slide2.xml): Native Chart and Grouped Shapes",
+      "chartTitle": "Experimental Yield by Condition",
+      "chartCategories": [
+        "Baseline A",
+        "Elevated B",
+        "Catalyst C",
+        "Control D"
+      ],
+      "chartValues": [
+        "84.2",
+        "91.7",
+        "96.4",
+        "72.8"
+      ],
+      "groupedShapeTexts": [
+        "Sensor Unit",
+        "Data Logger"
+      ]
+    },
+    {
+      "slideNumber": 4,
+      "partPath": "ppt/slides/slide4.xml",
+      "title": "Slide 4: Editable Flowchart Shapes and Connectors",
+      "flowchartNodes": [
+        "1. Load Source",
+        "2. Parse Native",
+        "3. Route Visuals"
+      ],
+      "expectedConnectorPairs": [
+        [
+          "10",
+          "11"
+        ],
+        [
+          "11",
+          "12"
+        ]
+      ]
+    },
+    {
+      "slideNumber": 5,
+      "partPath": "ppt/slides/slide5.xml",
+      "isBlankSlide": true
+    },
+    {
+      "slideNumber": 6,
+      "partPath": "ppt/slides/slide6.xml",
+      "title": "Slide 6: Unsupported SmartArt and OLE Object",
+      "expectedUnsupported": [
+        "smartart",
+        "ole-object"
+      ]
+    }
+  ],
+  "expectedDecorativeLogoSha256": "da368a91f22ac568199c94d0e01b3c0a4e15730a702c8036f08f450c461019fd",
+  "expectedDecorativeLogoOccurrences": 4,
+  "forbiddenMasterBoilerplate": [
+    "Click to edit Master title style",
+    "Layout Template Footer Placeholder"
+  ]
+}

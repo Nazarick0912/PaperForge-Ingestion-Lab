@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { ExtractionApproach } from "../exp06/schema.js";
-import { ingestPdfHybrid } from "./pipeline.js";
+import { ingestDocumentHybrid } from "../exp08/office-pipeline.js";
 import type { IngestionMode } from "./schema.js";
 
 interface CliOptions {
@@ -20,10 +20,10 @@ interface CliOptions {
 function printUsage(): void {
   console.log(
     [
-      "Usage: node dist/exp07/cli.js --file <path.pdf> [options]",
+      "Usage: node dist/exp07/cli.js --file <path.pdf|path.docx|path.pptx> [options]",
       "",
       "Options:",
-      "  --file <path>               Input PDF file path (required)",
+      "  --file <path>               Input document path (.pdf, .docx, or .pptx; required)",
       "  --mode <mode>               native-only | mock-hybrid | recorded-replay (default: native-only)",
       "  --out <dir>                 Output directory (default: outputs/exp07)",
       "  --approach <approach>       B-crop-only | C-crop-plus-context | A-full-page (default: B-crop-only)",
@@ -62,7 +62,7 @@ function parseArgs(argv: string[]): CliOptions {
       const m = argv[++i]!;
       if (m === "live") {
         throw new Error(
-          'Live Gemini execution is gated and not authorized in EXP-07. Use --mode native-only | mock-hybrid | recorded-replay.'
+          'Live Gemini execution is gated and not authorized in EXP-07/EXP-08. Use --mode native-only | mock-hybrid | recorded-replay.'
         );
       }
       if (m === "native-only" || m === "mock-hybrid" || m === "recorded-replay") {
@@ -107,7 +107,7 @@ function parseArgs(argv: string[]): CliOptions {
 
   if (!file) {
     printUsage();
-    throw new Error("Missing required --file <path.pdf> argument.");
+    throw new Error("Missing required --file <path.pdf|path.docx|path.pptx> argument.");
   }
 
   return {
@@ -127,7 +127,7 @@ function parseArgs(argv: string[]): CliOptions {
 
 async function main(): Promise<void> {
   const opts = parseArgs(process.argv.slice(2));
-  const res = await ingestPdfHybrid(path.resolve(opts.file), {
+  const res = await ingestDocumentHybrid(path.resolve(opts.file), {
     mode: opts.mode,
     outputDir: opts.outDir,
     routingConfig: {
@@ -145,8 +145,14 @@ async function main(): Promise<void> {
 
   const d = res.document;
   const m = d.metrics;
-  console.log(`\n=== EXP-07 Hybrid Ingestion Summary ===`);
-  console.log(`Document:     ${d.originalFilename} (id=${d.documentId}, pages=${d.physicalPageCount})`);
+  const unitSummary =
+    d.physicalPageCount !== null
+      ? `pages=${d.physicalPageCount}`
+      : d.slideCount !== undefined
+        ? `slides=${d.slideCount}`
+        : `bodyElements=${d.docxBodyElementCount ?? 0}`;
+  console.log(`\n=== EXP-07/08 Unified Hybrid Ingestion Summary ===`);
+  console.log(`Document:     ${d.originalFilename} (id=${d.documentId}, format=${d.documentFormat}, ${unitSummary})`);
   console.log(`Mode:         ${d.executionMode} | Status: ${d.extractionStatus.toUpperCase()}`);
   console.log(`Reasons:      ${d.statusReasons.join(" | ")}`);
   console.log(

@@ -722,8 +722,8 @@ export async function ingestPdfHybrid(
         isNewLiveInference: false,
       };
       sortableBlocks.push({
-        y0: prov.normalizedBbox.y0,
-        x0: prov.normalizedBbox.x0,
+        y0: prov.normalizedBbox?.y0 ?? 0,
+        x0: prov.normalizedBbox?.x0 ?? 0,
         priority: 2,
         block: {
           blockId: `${documentId}-${job.regionId}-unresolved`,
@@ -758,8 +758,8 @@ export async function ingestPdfHybrid(
       retainedVisualTextLineCount += dedup.retainedLines.length;
 
       let subIdx = 0;
-      const baseY = prov.normalizedBbox.y0;
-      const baseX = prov.normalizedBbox.x0;
+      const baseY = prov.normalizedBbox?.y0 ?? 0;
+      const baseX = prov.normalizedBbox?.x0 ?? 0;
 
       if (dedup.retainedLines.length > 0) {
         subIdx += 1;
