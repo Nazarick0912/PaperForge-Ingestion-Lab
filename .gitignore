@@ -8,9 +8,16 @@ __pycache__/
 
 # Private educational fixtures and generated outputs
 fixtures/*.pdf
+fixtures/*.docx
+fixtures/*.pptx
 !fixtures/README.md
 outputs/
 tmp/
+
+# Secrets & local environment overrides
+.env
+.env.*
+!.env.example
 
 # Logs & OS artifacts
 *.log

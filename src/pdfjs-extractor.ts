@@ -25,6 +25,7 @@ import type {
   NormalizedBBox,
   PageExtractionResult,
   ProposedVisualRegion,
+  UnsupportedVisualOperatorRecord,
 } from "./schema.js";
 
 const PDFJS_ROOT = path.resolve("node_modules/pdfjs-dist");
@@ -37,6 +38,7 @@ export interface PdfJsExtractOptions {
   deadlineMs?: number;
   writeImages?: boolean;
   password?: string;
+  abortSignal?: AbortSignal;
 }
 
 const DEFAULT_RENDER_DPI = 150;
@@ -76,6 +78,53 @@ const FILL_OPS = new Set<number>([
   OPS.closeEOFillStroke,
   OPS.rawFillPath,
 ]);
+
+// Visual operators not geometrically localized by the lightweight CTM/path inspector.
+// Encountering them triggers an explicit limitation and safe full-page fallback.
+const UNSUPPORTED_VISUAL_OPS = new Map<number, string>([
+  [OPS.shadingFill, "shadingFill"],
+  [OPS.paintXObject, "paintXObject"],
+  [OPS.paintImageXObjectRepeat, "paintImageXObjectRepeat"],
+  [OPS.paintImageMaskXObjectRepeat, "paintImageMaskXObjectRepeat"],
+  [OPS.paintImageMaskXObjectGroup, "paintImageMaskXObjectGroup"],
+  [OPS.paintInlineImageXObjectGroup, "paintInlineImageXObjectGroup"],
+  [OPS.paintSolidColorImageMask, "paintSolidColorImageMask"],
+]);
+
+function computeRegionVisualHash(refCanvas: Canvas, bbox: NormalizedBBox): string {
+  const w = refCanvas.width;
+  const h = refCanvas.height;
+  const sx = Math.max(0, Math.floor(bbox.x0 * w));
+  const sy = Math.max(0, Math.floor(bbox.y0 * h));
+  const sw = Math.max(1, Math.min(w - sx, Math.ceil((bbox.x1 - bbox.x0) * w)));
+  const sh = Math.max(1, Math.min(h - sy, Math.ceil((bbox.y1 - bbox.y0) * h)));
+  const thumb = createCanvas(16, 16);
+  const tctx = thumb.getContext("2d");
+  tctx.fillStyle = "#ffffff";
+  tctx.fillRect(0, 0, 16, 16);
+  tctx.drawImage(refCanvas, sx, sy, sw, sh, 0, 0, 16, 16);
+  const rgba = tctx.getImageData(0, 0, 16, 16).data;
+  // Quantize RGB to 4-bit buckets (16 levels) to tolerate sub-pixel rendering jitter across pages
+  const q = Buffer.alloc(16 * 16 * 3);
+  for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) {
+    q[j] = (rgba[i]! >> 4) & 0x0f;
+    q[j + 1] = (rgba[i + 1]! >> 4) & 0x0f;
+    q[j + 2] = (rgba[i + 2]! >> 4) & 0x0f;
+  }
+  return crypto.createHash("sha256").update(q).digest("hex").slice(0, 16);
+}
+
+function resizeCanvasPng(src: Canvas, targetW: number, targetH: number): Buffer {
+  const tw = Math.max(1, Math.round(targetW));
+  const th = Math.max(1, Math.round(targetH));
+  if (tw >= src.width && th >= src.height) {
+    return src.toBuffer("image/png");
+  }
+  const dst = createCanvas(tw, th);
+  const ctx = dst.getContext("2d");
+  ctx.drawImage(src, 0, 0, src.width, src.height, 0, 0, tw, th);
+  return dst.toBuffer("image/png");
+}
 
 function slugify(filename: string): string {
   return path
@@ -285,18 +334,28 @@ interface GraphicsState {
 function inspectOperatorList(
   opList: Awaited<ReturnType<pdfjsLib.PDFPageProxy["getOperatorList"]>>,
   page: pdfjsLib.PDFPageProxy,
+  refCanvas: Canvas,
   viewportTransform: Matrix6,
   dispW: number,
   dispH: number,
+  renderDpi: number,
   pageNum: number
 ): {
   embeddedImages: EmbeddedImageCandidate[];
   vectorPrimitives: RawVectorPrimitive[];
+  unsupportedVisualOperators: UnsupportedVisualOperatorRecord[];
   warnings: string[];
 } {
   const embeddedImages: EmbeddedImageCandidate[] = [];
   const vectorPrimitives: RawVectorPrimitive[] = [];
+  const unsupportedCounts = new Map<number, { name: string; count: number }>();
   const warnings: string[] = [];
+
+  const recordUnsupported = (opCode: number, opName: string) => {
+    const existing = unsupportedCounts.get(opCode);
+    if (existing) existing.count++;
+    else unsupportedCounts.set(opCode, { name: opName, count: 1 });
+  };
 
   const stack: GraphicsState[] = [];
   let state: GraphicsState = {
@@ -441,6 +500,24 @@ function inspectOperatorList(
         const norm = normalizeRect(dx0, dy0, dx1, dy1, dispW, dispH);
         if (norm) {
           imgIdx++;
+          const placedWidthIn = ((norm.x1 - norm.x0) * dispW) / 72;
+          const placedHeightIn = ((norm.y1 - norm.y0) * dispH) / 72;
+          const nativeDpiX =
+            pixelWidth && placedWidthIn > 0.01 ? Number((pixelWidth / placedWidthIn).toFixed(1)) : undefined;
+          const nativeDpiY =
+            pixelHeight && placedHeightIn > 0.01 ? Number((pixelHeight / placedHeightIn).toFixed(1)) : undefined;
+          const effectiveNativeDpi =
+            nativeDpiX !== undefined && nativeDpiY !== undefined
+              ? Number(Math.min(nativeDpiX, nativeDpiY).toFixed(1))
+              : undefined;
+          const lowResolutionWarning =
+            effectiveNativeDpi !== undefined && effectiveNativeDpi < Math.min(130, renderDpi)
+              ? `Native embedded raster resolution (~${effectiveNativeDpi} DPI, ${pixelWidth}x${pixelHeight} px) is below target render DPI (${renderDpi}); upscaling does not restore optical detail.`
+              : undefined;
+
+          // Compute content hash for decorative deduplication (position + visual content)
+          const contentHash = computeRegionVisualHash(refCanvas, norm);
+
           embeddedImages.push({
             id: `p${pageNum}-img-${imgIdx}`,
             bbox: norm,
@@ -453,6 +530,11 @@ function inspectOperatorList(
             },
             pixelWidth,
             pixelHeight,
+            nativeDpiX,
+            nativeDpiY,
+            effectiveNativeDpi,
+            lowResolutionWarning,
+            contentHash,
             objectKey: objId,
             isFullPageCandidate: false,
             isDecorativeCandidate: false,
@@ -462,7 +544,12 @@ function inspectOperatorList(
       }
       case OPS.constructPath: {
         // pdfjs-dist 6.x layout: args = [paintOp, [Float32Array], [minX, minY, maxX, maxY]]
-        const paintOp = typeof args[0] === "number" ? args[0] : -1;
+        if (args.length < 3 || typeof args[0] !== "number") {
+          recordUnsupported(fn, "constructPath(unexpected-arg-shape)");
+          warnings.push("Unexpected OPS.constructPath argument layout; pdfjs-dist internal format may have changed.");
+          break;
+        }
+        const paintOp = args[0];
         if (!PAINT_OPS.has(paintOp)) {
           // Clipping-only or endPath — not a painted graphic
           break;
@@ -522,12 +609,25 @@ function inspectOperatorList(
         });
         break;
       }
-      default:
+      default: {
+        const unsupName = UNSUPPORTED_VISUAL_OPS.get(fn);
+        if (unsupName) {
+          recordUnsupported(fn, unsupName);
+        }
         break;
+      }
     }
   }
 
-  return { embeddedImages, vectorPrimitives, warnings };
+  const unsupportedVisualOperators: UnsupportedVisualOperatorRecord[] = [...unsupportedCounts.entries()].map(
+    ([opCode, info]) => ({
+      opCode,
+      opName: info.name,
+      count: info.count,
+    })
+  );
+
+  return { embeddedImages, vectorPrimitives, unsupportedVisualOperators, warnings };
 }
 
 function computeNonWhitePixelFraction(canvas: Canvas): number {
@@ -701,6 +801,9 @@ export async function extractWithPdfJs(
 
   const deadlineAt = options.deadlineMs ? startTotal + options.deadlineMs : null;
   const checkDeadline = (stage: string) => {
+    if (options.abortSignal?.aborted) {
+      throw new Error(`PDF extraction cancelled via AbortSignal during ${stage}`);
+    }
     if (deadlineAt !== null && performance.now() > deadlineAt) {
       throw new Error(`Extraction deadline (${options.deadlineMs}ms) exceeded during ${stage}`);
     }
@@ -725,6 +828,16 @@ export async function extractWithPdfJs(
   });
 
   let pdfDoc: pdfjsLib.PDFDocumentProxy | null = null;
+  const onAbort = () => {
+    void loadingTask.destroy().catch(() => {});
+  };
+  if (options.abortSignal) {
+    if (options.abortSignal.aborted) {
+      onAbort();
+    } else {
+      options.abortSignal.addEventListener("abort", onAbort, { once: true });
+    }
+  }
 
   try {
     checkDeadline("document-open");
@@ -798,12 +911,14 @@ export async function extractWithPdfJs(
 
         // 3. Operator list inspection for embedded images & vector drawing primitives
         const opList = await page.getOperatorList();
-        const { embeddedImages, vectorPrimitives, warnings } = inspectOperatorList(
+        const { embeddedImages, vectorPrimitives, unsupportedVisualOperators, warnings } = inspectOperatorList(
           opList,
           page,
+          refCanvas,
           viewport1x.transform as Matrix6,
           dispW,
           dispH,
+          effectiveDpi,
           pageNum
         );
         pageWarnings.push(...warnings);
@@ -828,6 +943,7 @@ export async function extractWithPdfJs(
             nativeTextBlocks: blocks,
             embeddedImages,
             vectorPrimitives,
+            unsupportedVisualOperators,
             nonWhitePixelFraction,
           },
           refCanvas,
@@ -873,6 +989,10 @@ export async function extractWithPdfJs(
         vectorDrawingCandidates: det.vectorDrawingCandidates,
         tableCandidates: det.tableCandidates,
         proposedVisualRegions: det.proposedVisualRegions,
+        unsupportedVisualOperators:
+          (sp.visualInput.unsupportedVisualOperators?.length ?? 0) > 0
+            ? sp.visualInput.unsupportedVisualOperators
+            : undefined,
         pageRouting: det.pageRouting,
         routingReasons: det.routingReasons,
         limitations: [
@@ -897,10 +1017,42 @@ export async function extractWithPdfJs(
         );
         artifacts.annotatedImagePath = annRel;
 
-        // Save full-page fallback if recommended
+        // Save full-page fallback if recommended (avoid upscaling single full-page low-DPI scans above native pixels)
         if (det.pageRouting === "full-page-vision" || det.pageRouting === "native-plus-full-page") {
           const fpRel = path.join(docSlug, "fullpage", `${pageTag}-fullpage.png`).replace(/\\/g, "/");
-          fs.writeFileSync(path.join(options.outputDir, fpRel), sp.refCanvas.toBuffer("image/png"));
+          const singleFullScan =
+            det.pageRouting === "full-page-vision" &&
+            det.embeddedImageCandidates.length === 1 &&
+            det.embeddedImageCandidates[0]!.isFullPageCandidate &&
+            det.embeddedImageCandidates[0]!.pixelWidth &&
+            det.embeddedImageCandidates[0]!.pixelHeight
+              ? det.embeddedImageCandidates[0]!
+              : null;
+
+          if (
+            singleFullScan &&
+            singleFullScan.pixelWidth! < sp.refCanvas.width &&
+            singleFullScan.pixelHeight! < sp.refCanvas.height
+          ) {
+            const nativeBuf = resizeCanvasPng(
+              sp.refCanvas,
+              singleFullScan.pixelWidth!,
+              singleFullScan.pixelHeight!
+            );
+            fs.writeFileSync(path.join(options.outputDir, fpRel), nativeBuf);
+            artifacts.fullPageFallbackWidth = singleFullScan.pixelWidth!;
+            artifacts.fullPageFallbackHeight = singleFullScan.pixelHeight!;
+            artifacts.fullPageFallbackDpi = singleFullScan.effectiveNativeDpi;
+            artifacts.fullPageNativeSourceDpi = singleFullScan.effectiveNativeDpi;
+          } else {
+            fs.writeFileSync(path.join(options.outputDir, fpRel), sp.refCanvas.toBuffer("image/png"));
+            artifacts.fullPageFallbackWidth = sp.refCanvas.width;
+            artifacts.fullPageFallbackHeight = sp.refCanvas.height;
+            artifacts.fullPageFallbackDpi = sp.effectiveDpi;
+            if (singleFullScan?.effectiveNativeDpi) {
+              artifacts.fullPageNativeSourceDpi = singleFullScan.effectiveNativeDpi;
+            }
+          }
           artifacts.fullPageFallbackPath = fpRel;
         }
 
@@ -910,6 +1062,14 @@ export async function extractWithPdfJs(
           const cropped = cropRegionPng(sp.refCanvas, region.bbox);
           const cropRel = path.join(docSlug, "crops", `${region.id}.png`).replace(/\\/g, "/");
           fs.writeFileSync(path.join(options.outputDir, cropRel), cropped.buffer);
+          // Match source embedded image DPI if this region wraps an embedded raster image
+          const srcImgs = det.embeddedImageCandidates.filter((im) =>
+            region.sourceCandidateIds.includes(im.id)
+          );
+          const minNativeDpi = srcImgs
+            .map((im) => im.effectiveNativeDpi)
+            .filter((v): v is number => v !== undefined)
+            .sort((a, b) => a - b)[0];
           const ref: CropArtifactRef = {
             regionId: region.id,
             sourceDocument: filename,
@@ -919,6 +1079,8 @@ export async function extractWithPdfJs(
             pixelWidth: cropped.width,
             pixelHeight: cropped.height,
             dpi: sp.effectiveDpi,
+            nativeSourceDpi: minNativeDpi,
+            upscaledFromNative: minNativeDpi !== undefined ? sp.effectiveDpi > minNativeDpi * 1.1 : undefined,
           };
           region.crop = ref;
         }
@@ -960,6 +1122,9 @@ export async function extractWithPdfJs(
 
     return docResult;
   } finally {
+    if (options.abortSignal) {
+      options.abortSignal.removeEventListener("abort", onAbort);
+    }
     try {
       if (pdfDoc) {
         await pdfDoc.cleanup();

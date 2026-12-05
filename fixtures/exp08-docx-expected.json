@@ -1,0 +1,146 @@
+{
+  "schemaVersion": "exp08-docx-expected-v1",
+  "filename": "synthetic-eval.docx",
+  "fileHashSha256": "21e9553cd92afea8e6a40632d3302fc5ebc647c69d12d662b03d8e26d2f7a0d4",
+  "expectedBodyParagraphsOrdered": [
+    {
+      "role": "title",
+      "text": "PaperForge EXP-08 Synthetic Word Assessment"
+    },
+    {
+      "role": "heading",
+      "headingLevel": 1,
+      "text": "1. Core Mechanics Concepts"
+    },
+    {
+      "role": "paragraph",
+      "text": "Analyze the forces acting on a 5 kg block resting on a 25-degree incline."
+    },
+    {
+      "role": "paragraph",
+      "text": "Show all steps clearly with SI units."
+    },
+    {
+      "role": "list-item",
+      "listFormat": "decimal",
+      "text": "Identify all force vectors acting on the block."
+    },
+    {
+      "role": "list-item",
+      "listFormat": "decimal",
+      "text": "Resolve gravitational force mg into components."
+    },
+    {
+      "role": "list-item",
+      "listFormat": "bullet",
+      "text": "Mass m = 5.0 kg"
+    },
+    {
+      "role": "list-item",
+      "listFormat": "bullet",
+      "text": "Incline angle theta = 25 deg"
+    },
+    {
+      "role": "heading",
+      "headingLevel": 2,
+      "text": "2. Experimental Data Table"
+    },
+    {
+      "role": "caption",
+      "text": "Figure 1: Free-body diagram on a 25-degree incline."
+    },
+    {
+      "role": "caption",
+      "text": "Figure 2: Embedded screenshot of examination rubric instructions."
+    },
+    {
+      "role": "paragraph",
+      "text": "Show all steps clearly with SI units."
+    }
+  ],
+  "expectedRepeatedTextOccurrences": {
+    "text": "Show all steps clearly with SI units.",
+    "count": 2
+  },
+  "expectedTable": {
+    "headers": [
+      "Group",
+      "Temp (C)",
+      "Pressure (kPa)",
+      "Yield (%)"
+    ],
+    "mergedCells": [
+      {
+        "row": 0,
+        "col": 0,
+        "text": "Phase I",
+        "rowSpan": 2,
+        "colSpan": 1
+      },
+      {
+        "row": 0,
+        "col": 1,
+        "text": "Controlled Ambient (20.0 C / 101.3 kPa)",
+        "rowSpan": 1,
+        "colSpan": 2
+      }
+    ],
+    "requiredCellStrings": [
+      "84.2",
+      "45.5",
+      "118.6",
+      "91.7",
+      "Control D",
+      "15.0",
+      "98.0",
+      "72.8"
+    ]
+  },
+  "expectedEmbeddedImages": [
+    {
+      "relationshipId": "rIdImg1",
+      "mediaPath": "word/media/image1.png",
+      "mimeType": "image/png",
+      "widthPx": 480,
+      "heightPx": 320,
+      "imageSha256": "84cf320ea938390cd2d100aafe0716f31f25cc5ee8c68ef2db7aee53e84b92c0",
+      "caption": "Figure 1: Free-body diagram on a 25-degree incline.",
+      "supportedForVision": true
+    },
+    {
+      "relationshipId": "rIdImg2",
+      "mediaPath": "word/media/image2.png",
+      "mimeType": "image/png",
+      "widthPx": 520,
+      "heightPx": 160,
+      "imageSha256": "2b89584338bd928af1c947de01b7e27f68f285ebaaba4b41ce65e078b82da134",
+      "caption": "Figure 2: Embedded screenshot of examination rubric instructions.",
+      "supportedForVision": true
+    },
+    {
+      "relationshipId": "rIdImg3",
+      "mediaPath": "word/media/image3.emf",
+      "mimeType": "image/x-emf",
+      "imageSha256": "f60cad7dd1eea6bb3fa39e02627ca50656f3b689d7d8ba9577a885074dfccc41",
+      "supportedForVision": false
+    }
+  ],
+  "expectedOmmlEquationSubstrings": [
+    "x =",
+    "-b",
+    "b^2",
+    "4ac",
+    "2a"
+  ],
+  "expectedAuxiliaryContent": {
+    "header": "PaperForge EXP-08 Header — PHY-201",
+    "footer": "Practice Assessment Footer — Do Not Distribute",
+    "comment": "Verify decimal precision in Table 1 before publishing.",
+    "floatingTextBox": "Callout note inside floating text box."
+  },
+  "expectedUnsupportedElements": [
+    "image/x-emf",
+    "floating-textbox",
+    "ole-object"
+  ]
+}

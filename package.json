@@ -10,14 +10,31 @@
     "generate:synthetic": "tsc && node dist/generate-synthetic.js",
     "run:pdfjs": "tsc && node dist/run-pdfjs.js",
     "test:safety": "tsc && node dist/test-safety-pdfjs.js",
-    "metrics:aggregate": "tsc && node dist/aggregate-metrics.js"
+    "metrics:aggregate": "tsc && node dist/aggregate-metrics.js",
+    "exp06:dry-run": "tsc && node dist/exp06/run-exp06.js --mode dry-run",
+    "exp06:mock": "tsc && node dist/exp06/run-exp06.js --mode mock",
+    "exp06:live": "tsc && node dist/exp06/run-exp06.js --mode live --verify-models",
+    "exp06:test-reliability": "tsc && node dist/exp06/test-reliability.js",
+    "exp07:ingest": "tsc && node dist/exp07/cli.js",
+    "exp07:test": "tsc && node dist/exp07/test-pipeline.js",
+    "exp07:corpus": "tsc && node dist/exp07/run-corpus.js",
+    "exp08:generate-fixtures": "tsc && node dist/exp08/generate-office-fixtures.js",
+    "exp08:test": "tsc && node dist/exp08/test-office.js",
+    "exp09:dry-run": "tsc && node dist/exp09/run-exp09.js --mode dry-run",
+    "exp09:mock": "tsc && node dist/exp09/run-exp09.js --mode mock",
+    "exp09:live": "tsc && node dist/exp09/run-exp09.js --mode live --verify-models",
+    "exp09:test": "tsc && node dist/exp09/test-acceptance.js"
   },
   "engines": {
     "node": ">=24.0.0"
   },
   "dependencies": {
+    "@google/genai": "3.7.0",
     "@napi-rs/canvas": "1.2.1",
-    "pdfjs-dist": "6.5.438"
+    "@xmldom/xmldom": "0.9.12",
+    "fflate": "0.8.3",
+    "pdfjs-dist": "6.5.438",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "24.19.4",
